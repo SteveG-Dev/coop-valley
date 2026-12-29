@@ -241,7 +241,7 @@ function textTex(text, w = 256, h = 64, bg = '#8f5a2c', fg = '#fff6e2'){
 const padMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .55 }), padFillMat = new THREE.MeshBasicMaterial({ color: 0xffd84d, transparent: true, opacity: .85 });
 const daysPlayed = () => Math.round((new Date(dayKey()) - new Date(save.first)) / 864e5);
 // a day-locked pad shows but cannot be paid until its day comes; one marked soon is not built yet in this version
-function padLocked(p){ return (p.day && daysPlayed() < p.day) || p.soon; }
+function padLocked(p){ return !!((p.day && daysPlayed() < p.day) || p.soon); }   // a real true/false: classList.toggle flips on undefined
 function padOpen(p){ return !built(p.id) && p.req.every(built); }
 function padSync(){
   for (const p of PADS){
