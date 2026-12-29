@@ -17,6 +17,9 @@ const ITEMS = {
   egg:   { value: 1,  color: 0xfff1d6, name: 'egg' },
   wheat: { value: 1,  color: 0xf2c14b, name: 'wheat' },
   cake:  { value: 12, color: 0xf6a5c0, name: 'cake' },
+  apple: { value: 3,  color: 0xe03a2f, name: 'apple' },
+  juice: { value: 18, color: 0xffa53a, name: 'juice' },
+  milk:  { value: 5,  color: 0xffffff, name: 'milk' },
 };
 // every pad: where it is, what it costs, which pads must be built first, and what it builds
 const PADS = [
@@ -35,11 +38,23 @@ const PADS = [
   { id: 'feed2',   name: 'Best feed',      sub: 'Hens lay faster',      cost: 1200, at: [-10.5, 4], req: ['coop4'] },
   { id: 'boots2',  name: 'Speed boots',    sub: 'Walk faster',          cost: 1500, at: [7, -1.5],  req: ['helper3'] },
   { id: 'field2',  name: 'Bigger field',   sub: 'More wheat',           cost: 1500, at: [27, -2],   req: ['helper3'] },
-  // the next part of the valley: always visible from the start, it opens on the player's second day
-  { id: 'orchard', name: 'Apple orchard',  sub: 'New area',              cost: 2500, at: [-6, 11],   req: ['coop2'], day: 1, soon: true },
+  // never runs out: each level costs more and adds 10% to every price
+  { id: 'market',  name: 'Better market',  sub: '+10% on every sale',    get cost(){ return Math.round(400 * Math.pow(1.7, save.market || 0) / 10) * 10; }, at: [8.6, 5.2], req: ['bakery'], repeat: true },
+  // areas with a day open by themselves, free, on that visit: day 1 is the visit after the first. The sign is up from early on
+  { id: 'orchard', name: 'Apple orchard',  sub: 'New area, free',       cost: 0,    at: [-12, 6.6], req: ['coop2'], day: 1 },
+  { id: 'press',   name: 'Juice press',    sub: '2 apples = juice',     cost: 180,  at: [-5, 10.5], req: ['orchard'] },
+  { id: 'helper4', name: 'Apple picker',   sub: 'Fills the juice press', cost: 300, at: [-8, 13],   req: ['press'] },
+  { id: 'helper5', name: 'Juice seller',   sub: 'Sells your juice',     cost: 800,  at: [-1, 8.6],  req: ['helper4'] },
+  { id: 'meadow',  name: 'Cow meadow',     sub: 'New area, free',       cost: 0,    at: [6, -9],    req: ['orchard'], day: 2 },
+  { id: 'cows2',   name: 'More cows',      sub: 'Twice the milk',       cost: 600,  at: [8.6, -8.6], req: ['meadow'] },
 ];
 const padById = id => PADS.find(p => p.id === id);
 const COOPS = { coop1: [-6, -2], coop2: [-6, -11], coop3: [-15, -2], coop4: [-15, -11] };
+const TREES = [-19, -16, -13, -10].flatMap(x => [9, 12.5].map(z => [x, z])), PRESS = [-5, 11], BARN = [4, -12.5], NEST = [.9, -3.4], DOCK = [9, 11];
+const APPLE_GROW = 7, JUICE_SECS = 2.4, PRESS_MAX = 24, JUICE_MAX = 20, MILK_MAX = 20;
+// hens that hatch overnight: one new breed per day visited; each adds 5% to everything you sell
+const BREEDS = [['Brown hen', 0xb8743c, 0x8a4f22], ['Ginger hen', 0xec9442, 0xc0661f], ['Speckled hen', 0xcfc7ba, 0x7e7870], ['Midnight hen', 0x3d3635, 0x5c524e], ['Blue hen', 0x8ea4c8, 0x5f7399], ['Rose hen', 0xf3a6bd, 0xd5708f], ['Golden hen', 0xffd24a, 0xe2a10f]];
+const sellMult = () => (1 + .05 * save.hatched) * (1 + .1 * save.market);
 const STALL = [5, 4], BAKERY = [20, -13];   // tall buildings stand at the back, so they never hide the player
 const FIELD1 = { x0: 15.5, z0: -9, cols: 4, rows: 3 }, FIELD2 = { x0: 24.5, z0: -9, cols: 3, rows: 3 };
 const LAY_EVERY = 5;                 // seconds per egg per hen, before feed
@@ -53,10 +68,18 @@ let save = {}, saveLoaded = false;
 function repair(){
   const n = (v, d = 0) => Number.isFinite(v) && v >= 0 ? v : d;
   save.coins = n(save.coins); save.earned = n(save.earned); save.sold = n(save.sold);
-  save.built = Array.isArray(save.built) ? save.built.filter(id => padById(id)) : [];
+  save.built = Array.isArray(save.built) ? [...new Set(save.built)].filter(id => padById(id) && !padById(id).repeat) : [];
   save.seen = n(save.seen); save.tips = save.tips && typeof save.tips === 'object' && !Array.isArray(save.tips) ? save.tips : {};
   save.first = typeof save.first === 'string' ? save.first : dayKey();
   save.piles = save.piles && typeof save.piles === 'object' ? save.piles : {};
+  // visits are counted by calendar day; older saves count as being on their first day
+  save.last = /^\d{4}-\d\d-\d\d$/.test(save.last) ? save.last : save.seen ? dayKey(new Date(save.seen)) : dayKey();
+  save.day = Number.isInteger(save.day) && save.day > 0 ? save.day : 1;
+  save.market = Math.min(60, Math.floor(n(save.market)));
+  save.egg = save.egg === true; save.hatched = Math.min(BREEDS.length, Math.floor(n(save.hatched))); save.frac = n(save.frac) < 1 ? n(save.frac) : 0;
+  if (!save.orders || typeof save.orders !== 'object' || save.orders.day !== dayKey()) save.orders = { day: dayKey(), done: 0, got: 0, cur: null };
+  if (save.orders.cur && !(ITEMS[save.orders.cur.kind] && save.orders.cur.n > 0)) save.orders.cur = null;
+  save.orders.done = Math.min(3, Math.floor(n(save.orders.done))); save.orders.got = n(save.orders.got);
   save.muted = !!save.muted; save.sessions = n(save.sessions);
 }
 function persist(){ if (!saveLoaded) return; save.seen = Date.now(); Portal.writeSave(SAVE_KEY, JSON.stringify(save)); }
@@ -137,10 +160,13 @@ function itemMesh(kind){
   if (kind === 'coin') part(g, GEO.cyl, 0xffc62e, 0, 0, 0, .16, .05, .16, Math.PI / 2, 0, 0, { rough: .3 });
   else if (kind === 'egg') part(g, GEO.sph, ITEMS.egg.color, 0, .1, 0, .09, .115, .09, 0, 0, 0, { rough: .45 });
   else if (kind === 'wheat'){ part(g, GEO.cyl6, 0xd9a93a, 0, .1, 0, .07, .26, .07, 0, 0, Math.PI / 2); part(g, GEO.cyl6, 0xc0392b, 0, .1, 0, .075, .04, .075, 0, 0, Math.PI / 2); }
+  else if (kind === 'apple'){ part(g, GEO.ico1, ITEMS.apple.color, 0, .11, 0, .11, .1, .11, 0, 0, 0, { rough: .4 }); part(g, GEO.cone5, 0x4fa040, .03, .22, 0, .05, .08, .03, 0, 0, -.7); }
+  else if (kind === 'juice'){ part(g, GEO.cyl, ITEMS.juice.color, 0, .12, 0, .1, .22, .1, 0, 0, 0, { rough: .25 }); part(g, GEO.cyl, 0xffffff, 0, .24, 0, .06, .04, .06); }
+  else if (kind === 'milk'){ part(g, GEO.cyl, 0xffffff, 0, .11, 0, .09, .22, .09, 0, 0, 0, { rough: .3 }); part(g, GEO.cyl, 0x3a7bd5, 0, .24, 0, .055, .05, .055); }
   else { part(g, GEO.cyl, 0xfff3e2, 0, .07, 0, .15, .1, .15); part(g, GEO.cyl, ITEMS.cake.color, 0, .135, 0, .155, .035, .155); part(g, GEO.sph, 0xe8382c, 0, .17, 0, .035, .035, .035); }
   return g;
 }
-const ITEM_H = { egg: .2, wheat: .15, cake: .19, coin: .05 };
+const ITEM_H = { egg: .2, wheat: .15, cake: .19, coin: .05, apple: .2, juice: .25, milk: .25 };
 
 /* ================= The farm: ground, paths, fences, trees ================= */
 let W_FENCE = null;          // the east fence comes down when the field is bought
@@ -224,9 +250,100 @@ function fieldBuild(F){
     W.field.push({ x, z, g, stalks, grow: 1 });
   }
 }
+function orchardBuild(){
+  W.trees = TREES.map(([x, z], i) => {
+    const g = group(x, z); part(g, GEO.cyl6, 0x7a4a22, 0, .5, 0, .16, 1, .16);
+    const crown = part(g, GEO.ico1, 0, 0, 1.35, 0, .95, .75, .95, 0, 0, 0, { mat: new THREE.MeshStandardMaterial({ color: [0x4fa040, 0x5cb04a][i % 2], roughness: .8, flatShading: true, transparent: true }) });
+    const fruit = []; for (let k = 0; k < 3; k++){ const a = .45 + k * 1.12, m = itemMesh('apple');     /* on the side the camera sees */ m.position.set(Math.cos(a) * .85, 1.15, Math.sin(a) * .85); m.scale.setScalar(1.5); g.add(m); fruit.push(m); }
+    return { x, z, g, crown, fruit, n: 3, t: 0 };
+  });
+}
+function pressBuild(){
+  const [x, z] = PRESS, g = group(x, z);
+  part(g, GEO.cyl, 0xa8743f, 0, .6, 0, .8, 1.2, .8); for (const y of [.25, .95]) part(g, GEO.cyl, 0x4a4f57, 0, y, 0, .83, .08, .83);
+  part(g, GEO.box, 0x7a4a22, 0, 1.75, 0, 1.7, .14, .2); for (const k of [-.8, .8]) part(g, GEO.box, 0x7a4a22, k, .9, 0, .14, 1.8, .2);
+  const screw = part(g, GEO.cyl, 0x9aa3ad, 0, 1.5, 0, .12, .7, .12);
+  const inA = new THREE.Group(), out = new THREE.Group();
+  part(g, GEO.box, 0x9a6232, -1.7, .2, .2, 1.2, .4, 1); inA.position.set(-1.7, .4, .2); g.add(inA);
+  part(g, GEO.box, 0x9a6232, 1.7, .2, .2, 1.2, .4, 1); out.position.set(1.7, .4, .2); g.add(out);
+  W.press = { x, z, g, inA, out, screw, apples: Math.min(PRESS_MAX, +save.piles.pApple || 0), juice: Math.min(JUICE_MAX, +save.piles.juice || 0), t: 0, dropZone: [x - 1.7, z + .2], outZone: [x + 1.7, z + .2] };
+}
+function cow(brown){
+  const g = new THREE.Group(), c = brown ? 0xa8693c : 0xfaf6ee, spot = brown ? 0xfaf6ee : 0x3a3230;
+  part(g, GEO.box, c, 0, .72, 0, 1.1, .55, .55); part(g, GEO.box, spot, -.2, .8, .02, .35, .42, .57); part(g, GEO.box, spot, .3, .62, -.02, .25, .3, .57);
+  part(g, GEO.box, c, .72, 1, 0, .4, .38, .36); part(g, GEO.box, 0xf0b6b0, .94, .92, 0, .1, .2, .32);
+  for (const k of [-1, 1]){ part(g, GEO.box, 0x1b120a, .86, 1.08, k * .185, .05, .06, .02, 0, 0, 0, { cast: false }); part(g, GEO.cone5, 0xe9dcc2, .68, 1.24, k * .14, .04, .14, .04); }
+  const legs = [[.4, .18], [.4, -.18], [-.4, .18], [-.4, -.18]].map(([x, z]) => part(g, GEO.box, c, x, .22, z, .14, .45, .14));
+  g.userData.walk = t => legs.forEach((l, i) => { l.rotation.z = Math.sin(t * 6 + (i % 3 ? 3 : 0)) * .35; });
+  return g;
+}
+function barnBuild(){
+  const [x, z] = BARN, g = group(x, z);
+  part(g, GEO.box, 0x4d7ea8, -1, 1, -.6, 2.8, 2, 2.6); part(g, GEO.prism, 0xf3efe6, -1, 2.4, -.6, 3.1, .8, 1.7); part(g, GEO.box, 0xf5ead6, -1, .75, .72, 1.1, 1.5, .05);
+  for (let k = 0; k <= 8; k++) part(g, GEO.box, 0xe9dcc2, .8 + k * .6, .32, -1.8, .07, .64, .07);
+  for (let k = 0; k <= 5; k++) part(g, GEO.box, 0xe9dcc2, 5.6, .32, -1.8 + k * .6, .07, .64, .07);
+  part(g, GEO.box, 0xe9dcc2, 3.2, .55, -1.8, 4.8, .05, .05); part(g, GEO.box, 0xe9dcc2, 5.6, .55, -.3, .05, .05, 3);
+  const tray = new THREE.Group(); tray.position.set(1.4, 0, 2.2); g.add(tray); part(tray, GEO.box, 0x9a6232, 0, .12, 0, 1.6, .24, 1);
+  const out = new THREE.Group(); out.position.y = .24; tray.add(out);
+  W.barn = { x, z, g, out, cows: [], pile: Math.min(MILK_MAX, +save.piles.milk || 0), t: 0, tray: [x + 1.4, z + 2.2] }; setCows();
+}
+function setCows(){
+  const Bn = W.barn; if (!Bn) return;
+  while (Bn.cows.length < (built('cows2') ? 4 : 2)){ const c = cow(Bn.cows.length % 2 === 1); c.position.set(1.6 + Math.random() * 3, 0, -1.2 + Math.random() * 1.6); c.userData.tx = c.position.x; c.userData.tz = c.position.z; Bn.g.add(c); Bn.cows.push(c); }
+}
+// the nest: today's egg sits in it and hatches on your next visit day
+function nestSync(){
+  const want = save.hatched < BREEDS.length && built('coop2');
+  if (want && !save.egg) save.egg = true;
+  if (want && !W.nest){
+    const g = group(NEST[0], NEST[1]); part(g, GEO.cyl, 0xb98a4a, 0, .12, 0, .55, .24, .55); part(g, GEO.cyl, 0x8a5f2c, 0, .25, 0, .42, .04, .42);
+    const egg = part(g, GEO.sph, 0xfff1d6, 0, .55, 0, .26, .34, .26); for (let k = 0; k < 5; k++) part(egg, GEO.ico, BREEDS[save.hatched][1], Math.cos(k * 2.4) * .8, (k - 2) * .3, Math.sin(k * 2.4) * .8, .22, .22, .22, 0, 0, 0, { cast: false });
+    const label = document.createElement('div'); label.className = 'pad lock'; label.innerHTML = '<b>Mystery egg</b><i>Hatches tomorrow</i>'; $('labels').appendChild(label);
+    W.nest = { g, egg, label };
+  } else if (!want && W.nest){ scene.remove(W.nest.g); W.nest.label.remove(); W.nest = null; }
+}
+// hatched breeds live in the first coop's run
+function breedHens(){ const c = W.coops[0]; c.breeds = c.breeds || 0; while (c.breeds < save.hatched){ const b = BREEDS[c.breeds++], hn = chicken(b[1], b[2]); hn.position.set(.6 + Math.random() * 2, 0, -1 + Math.random() * 2); hn.userData.tx = hn.position.x; hn.userData.tz = hn.position.z; c.g.add(hn); c.pets = c.pets || []; c.pets.push(hn); } }
+
+/* ================= The delivery truck: three orders a day ================= */
+const ORDERS_A_DAY = 3;
+function truckBuild(){
+  const g = group(DOCK[0], DOCK[1]);
+  part(g, GEO.box, 0x2f8fe0, 1.1, .75, 0, 1, .9, 1.3); part(g, GEO.box, 0x9cc8ec, 1.35, .97, 0, .56, .38, 1.32); part(g, GEO.box, 0xc8823f, -.5, .5, 0, 2.1, .14, 1.4);
+  for (const k of [-1, 1]) part(g, GEO.box, 0x93541f, -.5, .75, k * .68, 2.1, .4, .06); part(g, GEO.box, 0x93541f, -1.52, .75, 0, .06, .4, 1.4);
+  for (const [x, z] of [[1, .62], [1, -.62], [-1, .62], [-1, -.62]]) part(g, GEO.cyl, 0x262321, x, .28, z, .28, .2, .28, Math.PI / 2, 0, 0);
+  const bed = new THREE.Group(); bed.position.set(-.5, .57, 0); g.add(bed);
+  const label = document.createElement('div'); label.className = 'pad order'; label.innerHTML = '<b></b><span></span><i></i>'; $('labels').appendChild(label);
+  W.truck = { g, bed, label, x: DOCK[0], mode: 'here', wait: 0, zone: [DOCK[0], DOCK[1] - 1.7] };
+}
+function newOrder(){
+  const O = save.orders, kinds = ['egg'];
+  if (built('gate2')) kinds.push('wheat'); if (built('orchard')) kinds.push('apple'); if (W.bakery) kinds.push('cake'); if (W.barn) kinds.push('milk'); if (W.press) kinds.push('juice');
+  // the first order of the day is always something quick, the last one the best thing the farm makes
+  const kind = O.done === 0 ? 'egg' : O.done === 1 ? kinds[Math.floor(kinds.length / 2)] : kinds[kinds.length - 1];
+  const amount = { egg: 8 + 3 * W.coops.length, wheat: 10, apple: 12, cake: 6, milk: 8, juice: 6 }[kind];
+  O.cur = { kind, n: amount, got: 0, pay: Math.round(amount * ITEMS[kind].value * 2 + 10) }; persist();
+}
+function stepTruck(dt, me){
+  const O = save.orders;
+  if (!W.truck){ if (built('coop2')){ truckBuild(); if (O.done >= ORDERS_A_DAY){ W.truck.mode = 'done'; W.truck.x = 60; } popIn(W.truck.g); if (!save.tips.truck){ save.tips.truck = 1; toast('A truck is here for an order!'); } } return; }
+  const K = W.truck;
+  if (O.day !== dayKey() && K.mode === 'done'){ save.orders = { day: dayKey(), done: 0, got: 0, cur: null }; K.mode = 'coming'; K.x = 34; return; }
+  if (K.mode === 'here'){
+    if (!O.cur) newOrder(); const c = O.cur;
+    if (tick.order <= 0 && near(me, K.zone, 1.8)){
+      const i = player.carry.lastIndexOf(c.kind);
+      if (i >= 0 && c.got < c.n){ player.carry.splice(i, 1); c.got++; tick.order = .07; Sound.pick(4); fly(c.kind, me, [K.x - .5, DOCK[1]]); }
+      if (c.got >= c.n){ addCoins(c.pay, K.x, DOCK[1] - 1); O.done++; O.got += c.pay; O.cur = null; showPile(K.bed, c.n, c.kind, 6, 24); K.mode = 'leaving'; Sound.build(); buzz([20, 40, 30]); floatText('ORDER DONE!', K.x, 2.6, DOCK[1] - 1, 'built'); persist(); }
+    }
+  } else if (K.mode === 'leaving'){ K.v = Math.min(9, (K.v || 0) + dt * 5); K.x += K.v * dt; if (K.x > 34){ K.v = 0; if (O.done >= ORDERS_A_DAY){ K.mode = 'done'; K.x = 60; toast('All orders done. The truck is back tomorrow!'); } else { K.mode = 'away'; K.wait = 45; } } }
+  else if (K.mode === 'away'){ K.wait -= dt; if (K.wait <= 0) K.mode = 'coming'; }
+  else if (K.mode === 'coming'){ K.x = Math.max(DOCK[0], K.x - dt * 7); if (K.x <= DOCK[0]) K.mode = 'here'; }
+}
+
 function helperBuild(id){
-  const colors = { helper1: [0x3a7bd5, 0x37475a, 0xf2c94c], helper2: [0xe0882f, 0x37475a, 0xffffff], helper3: [0xd94c8c, 0x37475a, 0x7b3fe0] }[id];
-  const p = person(...colors), home = { helper1: [3, 7], helper2: [14, 10], helper3: [11, 6] }[id];
+  const colors = { helper1: [0x3a7bd5, 0x37475a, 0xf2c94c], helper2: [0xe0882f, 0x37475a, 0xffffff], helper3: [0xd94c8c, 0x37475a, 0x7b3fe0], helper4: [0x4fa040, 0x5a4232, 0xe8382c], helper5: [0xffa53a, 0x5a4232, 0xffffff] }[id];
+  const p = person(...colors), home = { helper1: [3, 7], helper2: [14, 10], helper3: [11, 6], helper4: [-9, 12], helper5: [-2, 8] }[id];
   p.position.set(home[0], 0, home[1]);
   const h = { id, p, x: home[0], z: home[1], carry: [], cap: 6, state: 'idle', wait: 0, target: null, tick: 0, speed: 4.2, t: Math.random() * 9 };
   W.helpers.push(h); return h;
@@ -239,9 +356,13 @@ function textTex(text, w = 256, h = 64, bg = '#8f5a2c', fg = '#fff6e2'){
 
 /* ================= Pads: stand on one with coins to build it ================= */
 const padMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .55 }), padFillMat = new THREE.MeshBasicMaterial({ color: 0xffd84d, transparent: true, opacity: .85 });
-const daysPlayed = () => Math.round((new Date(dayKey()) - new Date(save.first)) / 864e5);
-// a day-locked pad shows but cannot be paid until its day comes; one marked soon is not built yet in this version
-function padLocked(p){ return !!((p.day && daysPlayed() < p.day) || p.soon); }   // a real true/false: classList.toggle flips on undefined
+// an area with a day opens by itself, free, once the player has come back on that many later days
+function padLocked(p){ return !!(p.day && save.day <= p.day); }   // a real true/false: classList.toggle flips on undefined
+function openDays(fresh){
+  const opened = [];
+  for (const p of PADS) if (p.day && padOpen(p) && !padLocked(p)){ save.built.push(p.id); applyBuilt(p.id, fresh); opened.push(p); }
+  if (opened.length) padSync(); return opened;
+}
 function padOpen(p){ return !built(p.id) && p.req.every(built); }
 function padSync(){
   for (const p of PADS){
@@ -259,7 +380,12 @@ function padSync(){
 function applyBuilt(id, fresh){
   if (COOPS[id]) { const c = coopBuild(id); if (fresh) popIn(c.g); }
   if (id === 'feed1' || id === 'feed2') W.coops.forEach(setHens);
-  if (id === 'helper1' || id === 'helper2' || id === 'helper3'){ const h = helperBuild(id); if (fresh) popIn(h.p); }
+  if (id === 'orchard'){ orchardBuild(); if (fresh) W.trees.forEach(t => popIn(t.g)); }
+  if (id === 'press'){ pressBuild(); if (fresh) popIn(W.press.g); }
+  if (id === 'meadow'){ barnBuild(); if (fresh) popIn(W.barn.g); }
+  if (id === 'cows2') setCows();
+  if (id === 'coop2') nestSync();
+  if (id.startsWith('helper')){ const h = helperBuild(id); if (fresh) popIn(h.p); }
   if (id === 'gate2'){ if (W_FENCE){ if (fresh) for (const m of W_FENCE.children) puff(12, m.position.z); scene.remove(W_FENCE); } fieldBuild(FIELD1); if (fresh) W.field.forEach(f => popIn(f.g)); }
   if (id === 'field2'){ const n = W.field.length; fieldBuild(FIELD2); if (fresh) W.field.slice(n).forEach(f => popIn(f.g)); }
   if (id === 'bakery'){ bakeryBuild(); if (fresh) popIn(W.bakery.g); }
@@ -344,14 +470,15 @@ function bumpCoins(){ coinBump = 1; }
 const near = (a, b, r) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 < r * r;
 
 /* ================= The simulation step ================= */
-let tick = { pick: 0, sell: 0, pay: 0, drop: 0 }, timeSinceSave = 0;
+let tick = { pick: 0, sell: 0, pay: 0, drop: 0, order: 0 }, timeSinceSave = 0;
 function step(dt){
   // player movement (no running off the farm)
   readInput();
   const sp = speed();
   player.vx = lerp(player.vx, input.x * sp, Math.min(1, dt * 14)); player.vz = lerp(player.vz, input.z * sp, Math.min(1, dt * 14));
   player.x = clamp(player.x + player.vx * dt, -22, 31); player.z = clamp(player.z + player.vz * dt, -16, 15);
-  for (const b of solids()){ const dx = player.x - b[0], dz = player.z - b[1]; if (Math.abs(dx) < b[2] && Math.abs(dz) < b[3]){ if (b[2] - Math.abs(dx) < b[3] - Math.abs(dz)) player.x = b[0] + Math.sign(dx || 1) * b[2]; else player.z = b[1] + Math.sign(dz || 1) * b[3]; } }
+  for (const b of solids()){ const dx = player.x - b[0], dz = player.z - b[1]; if (Math.abs(dx) < b[2] && Math.abs(dz) < b[3]){ if (b[2] - Math.abs(dx) < b[3] - Math.abs(dz)){ player.x = b[0] + Math.sign(dx || 1) * b[2]; if (Math.abs(input.x) > .5 && Math.abs(input.z) < .45 && input.x * dx < 0) player.z += Math.sign(dz || 1) * sp * .6 * dt; }
+    else { player.z = b[1] + Math.sign(dz || 1) * b[3]; if (Math.abs(input.z) > .5 && Math.abs(input.x) < .45 && input.z * dz < 0) player.x += Math.sign(dx || 1) * sp * .6 * dt; } } }   // walking straight into something slides you around it
   player.moving = Math.hypot(player.vx, player.vz) > .4; player.t += dt;
   if (player.moving) player.face = Math.atan2(-player.vz, player.vx);
   const me = [player.x, player.z];
@@ -364,6 +491,10 @@ function step(dt){
   const B = W.bakery;
   if (B){ if (B.eggs > 0 && B.wheat > 0 && B.cakes < CAKE_MAX){ B.t += dt; if (B.t >= BAKE_SECS){ B.t = 0; B.eggs--; B.wheat--; B.cakes++; } } else B.t = 0; }
 
+  for (const t of W.trees || []) if (t.n < 3){ t.t += dt / APPLE_GROW; if (t.t >= 1){ t.t = 0; t.n++; } }
+  const J = W.press, Bn = W.barn;
+  if (J){ if (J.apples >= 2 && J.juice < JUICE_MAX){ J.t += dt; if (J.t >= JUICE_SECS){ J.t = 0; J.apples -= 2; J.juice++; } } else J.t = 0; }
+  if (Bn && Bn.pile < MILK_MAX){ Bn.t += dt * Bn.cows.length / 7; while (Bn.t >= 1 && Bn.pile < MILK_MAX){ Bn.t--; Bn.pile++; } }
   // the player picks up, drops and sells by standing in a zone
   for (const k in tick) tick[k] -= dt;
   const full = player.carry.length >= cap();
@@ -371,14 +502,19 @@ function step(dt){
     const c = W.coops.find(c => c.pile > 0 && near(me, c.tray, 1.6));
     if (c){ c.pile--; takeItem(player, 'egg', c.tray); tick.pick = .07; }
     else if (B && B.cakes > 0 && near(me, B.cakeZone, 1.5)){ B.cakes--; takeItem(player, 'cake', B.cakeZone); tick.pick = .08; }
+    else if (J && J.juice > 0 && near(me, J.outZone, 1.4)){ J.juice--; takeItem(player, 'juice', J.outZone); tick.pick = .08; }
+    else if (Bn && Bn.pile > 0 && near(me, Bn.tray, 1.6)){ Bn.pile--; takeItem(player, 'milk', Bn.tray); tick.pick = .08; }
+    else { const t = (W.trees || []).find(t => t.n > 0 && near(me, [t.x, t.z], 1.5)); if (t){ t.n--; takeItem(player, 'apple', [t.x, t.z]); tick.pick = .1; } }
   }
   if (!full) for (const f of W.field) if (f.grow >= 1 && near(me, [f.x, f.z], 1.25) && player.carry.length < cap()){ f.grow = 0; takeItem(player, 'wheat', [f.x, f.z]); puff(f.x, f.z); }
-  if (player.carry.length && tick.sell <= 0 && near(me, W.stall.zone, 1.7)){ sellOne(player); tick.sell = .06; }
+  if (player.carry.length && tick.sell <= 0 && (near(me, W.stall.zone, 1.7) || near(me, [STALL[0], STALL[1] - .6], 2.2))){ sellOne(player); tick.sell = .06; }
   if (B && player.carry.length && tick.drop <= 0 && near(me, B.dropZone, 1.9)){ if (dropToBakery(player)) tick.drop = .07; }
+  if (J && player.carry.length && tick.drop <= 0 && near(me, J.dropZone, 1.6) && dropToPress(player)) tick.drop = .07;
+  stepTruck(dt, me);
   // paying into a pad
   for (const [id, v] of W.pads){
     const p = v.p, onPad = near(me, p.at, 1.15);
-    if (onPad && padLocked(p)){ if (!v.told){ v.told = 1; toast(daysPlayed() < (p.day || 0) ? 'The orchard opens tomorrow. Come back then!' : 'The orchard is still being planted. Coming soon!'); } continue; }
+    if (onPad && padLocked(p)){ if (!v.told){ v.told = 1; toast(`${p.name} opens free tomorrow!`); } continue; }
     if (!onPad) v.told = 0;
     if (onPad && save.coins > 0 && tick.pay <= 0){
       const step = Math.min(save.coins, Math.max(1, Math.ceil(p.cost / 24)), p.cost - v.paid);
@@ -400,6 +536,10 @@ function step(dt){
 function solids(){
   const s = [[STALL[0], STALL[1] - .6, 1.6, .7]];
   for (const c of W.coops) s.push([c.x - 1.2, c.z, 1.2, 1.4], [c.x + 1.5, c.z, 1.45, 1.5]);
+  if (W.press) s.push([PRESS[0], PRESS[1], .95, .8], [PRESS[0] - 1.7, PRESS[1] + .2, .65, .55], [PRESS[0] + 1.7, PRESS[1] + .2, .65, .55]);
+  if (W.barn) s.push([BARN[0] - 1, BARN[1] - .6, 1.6, 1.5], [BARN[0] + 3.2, BARN[1] - .5, 2.6, 1.5]);
+  if (W.truck && W.truck.mode === 'here') s.push([DOCK[0], DOCK[1], 1.8, .9]);
+  if (W.trees) for (const t of W.trees) s.push([t.x, t.z, .3, .3]);
   if (W.bakery) s.push([BAKERY[0], BAKERY[1] - 1, 2.2, 1.7], [BAKERY[0] - 2.6, BAKERY[1] + .4, .75, 1.6], [BAKERY[0] + 2.7, BAKERY[1] + 1.4, .75, .6]);
   if (!built('gate2')) s.push([12, .5, .25, 12.5]);
   return s;
@@ -410,8 +550,12 @@ function takeItem(who, kind, from){
   fly(kind, from, [who.x, who.z], null, .4);
 }
 function sellOne(who){
-  const kind = who.carry.pop(), v = ITEMS[kind].value;
+  const kind = who.carry.pop(), worth = ITEMS[kind].value * sellMult() + save.frac, v = Math.floor(worth + 1e-9); save.frac = Math.max(0, worth - v);
   fly(kind, [who.x, who.z], W.stall.zone, () => { addCoins(v, STALL[0], STALL[1]); save.sold++; Sound.coin(); });
+}
+function dropToPress(who){
+  const J = W.press, i = who.carry.lastIndexOf('apple'); if (i < 0 || J.apples >= PRESS_MAX) return false;
+  who.carry.splice(i, 1); J.apples++; fly('apple', [who.x, who.z], J.dropZone); if (who === player) Sound.pick(3); return true;
 }
 function dropToBakery(who){
   const B = W.bakery;
@@ -426,10 +570,12 @@ function dropToBakery(who){
   return false;
 }
 function buildPad(id){
-  const v = W.pads.get(id); save.built.push(id); delete save.piles['pad_' + id];
+  const v = W.pads.get(id); delete save.piles['pad_' + id];
+  if (v.p.repeat){ save.market++; v.paid = 0; Sound.build(); buzz([20, 40, 30]); floatText(`Market level ${save.market + 1}!`, v.p.at[0], 2.2, v.p.at[1], 'built'); popIn(W.stall.g); persist(); updateGoal(true); return; }
+  save.built.push(id);
   Sound.build(); buzz([20, 40, 30]); Portal.happytime && Portal.happytime();
   floatText(v.p.name + '!', v.p.at[0], 2.2, v.p.at[1], 'built'); hideHint();
-  applyBuilt(id, true); padSync(); persist(); updateGoal(true);
+  applyBuilt(id, true); padSync(); openDays(true); persist(); updateGoal(true);
   if (id === 'gate2') toast('The east field is open!');
 }
 
@@ -439,6 +585,8 @@ function jobOf(h){
   if (h.id === 'helper1') return { pick: () => bestCoop(), drop: 'stall', kinds: ['egg'] };
   if (h.id === 'helper2') return { pick: () => { const B = W.bakery; if (!B) return null; const ripe = W.field.filter(f => f.grow >= 1); const wantWheat = B.wheat <= B.eggs; if (wantWheat && ripe.length) return { kind: 'field', f: nearest(ripe, h) }; const c = bestCoop(); if (c && B.eggs < BAKE_IN_MAX) return { kind: 'coop', c }; return ripe.length ? { kind: 'field', f: nearest(ripe, h) } : null; }, drop: 'bakery' };
   if (h.id === 'helper3') return { pick: () => W.bakery && W.bakery.cakes > 0 ? { kind: 'cakes' } : null, drop: 'stall' };
+  if (h.id === 'helper4') return { pick: () => { const ripe = (W.trees || []).filter(t => t.n > 0); return W.press && W.press.apples < PRESS_MAX && ripe.length ? { kind: 'tree', f: nearest(ripe, h) } : null; }, drop: 'press' };
+  if (h.id === 'helper5') return { pick: () => W.press && W.press.juice > 0 ? { kind: 'juice' } : null, drop: 'stall' };
 }
 function bestCoop(){ let b = null; for (const c of W.coops) if (c.pile > 0 && (!b || c.pile > b.pile)) b = c; return b ? b : null; }
 const nearest = (list, h) => list.reduce((m, f) => Math.hypot(f.x - h.x, f.z - h.z) < Math.hypot(m.x - h.x, m.z - h.z) ? f : m, list[0]);
@@ -454,13 +602,15 @@ function stepHelper(h, dt){
     const t = h.target; if (!t){ if (h.carry.length) h.state = 'drop'; return; }
     if (t.kind === 'coop'){ const c = t.c; if (moveTo(h, c.tray[0], c.tray[1] + .6, dt)){ if (c.pile > 0 && h.tick <= 0){ c.pile--; takeItem(h, 'egg', c.tray); h.tick = .12; } else if (c.pile <= 0) h.target = null; } }
     else if (t.kind === 'field'){ const f = t.f; if (moveTo(h, f.x, f.z, dt)){ if (f.grow >= 1){ f.grow = 0; takeItem(h, 'wheat', [f.x, f.z]); puff(f.x, f.z); } h.target = null; } }
+    else if (t.kind === 'tree'){ const f = t.f; if (moveTo(h, f.x, f.z + .8, dt)){ if (f.n > 0 && h.tick <= 0){ f.n--; takeItem(h, 'apple', [f.x, f.z]); h.tick = .2; } else if (f.n <= 0) h.target = null; } }
+    else if (t.kind === 'juice'){ const J = W.press; if (moveTo(h, J.outZone[0], J.outZone[1] - .9, dt)){ if (J.juice > 0 && h.tick <= 0){ J.juice--; takeItem(h, 'juice', J.outZone); h.tick = .12; } else if (J.juice <= 0) h.target = null; } }
     else if (t.kind === 'cakes'){ const B = W.bakery; if (moveTo(h, B.cakeZone[0], B.cakeZone[1] + .5, dt)){ if (B.cakes > 0 && h.tick <= 0){ B.cakes--; takeItem(h, 'cake', B.cakeZone); h.tick = .12; } else if (B.cakes <= 0) h.target = null; } }
     h.tick = (h.tick || 0) - dt;
   } else if (h.state === 'drop'){
-    const dest = J.drop === 'stall' ? [W.stall.zone[0] + 1, W.stall.zone[1] + .4] : [W.bakery.dropZone[0] - .2, W.bakery.dropZone[1]];
+    const dest = J.drop === 'stall' ? [W.stall.zone[0] + 1, W.stall.zone[1] + .4] : J.drop === 'press' ? [W.press.dropZone[0], W.press.dropZone[1] + .9] : [W.bakery.dropZone[0] - .2, W.bakery.dropZone[1]];
     if (moveTo(h, dest[0], dest[1], dt)){
       h.tick = (h.tick || 0) - dt;
-      if (h.carry.length && h.tick <= 0){ h.tick = .1; if (J.drop === 'stall') sellOne(h); else if (!dropToBakery(h)) h.carry.length = 0; }
+      if (h.carry.length && h.tick <= 0){ h.tick = .1; if (J.drop === 'stall') sellOne(h); else if (!(J.drop === 'press' ? dropToPress(h) : dropToBakery(h))) h.carry.length = 0; }
       if (!h.carry.length){ h.state = 'pick'; h.target = null; h.wait = 0; }
     }
   }
@@ -500,7 +650,7 @@ function nextPad(){ let best = null; for (const [, v] of W.pads) if (padLocked(v
 let goalId = '';
 function updateGoal(force){
   const v = nextPad(); const el = $('goal');
-  if (!v){ el.querySelector('b').textContent = 'More of the valley opens tomorrow'; el.querySelector('.gc').textContent = ''; el.querySelector('i').style.width = '100%'; return; }
+  if (!v){ el.querySelector('b').textContent = 'Everything built. More opens tomorrow!'; el.querySelector('.gc').textContent = ''; el.querySelector('i').style.width = '100%'; return; }
   if (force || goalId !== v.p.id){ goalId = v.p.id; el.querySelector('b').textContent = v.p.name; }
   const left = v.p.cost - v.paid;
   el.querySelector('.gc').textContent = fmt(Math.min(save.coins, left)) + ' / ' + fmt(left);
@@ -548,13 +698,22 @@ function draw(now, dt){
   }
   for (const f of W.field){ const s = f.grow >= 1 ? 1 : f.grow * .7; f.stalks.scale.set(1, Math.max(.05, s), 1); f.stalks.children.forEach(m => m.material = mat(f.grow >= 1 ? 0xe9b949 : 0x8fcf4a)); }
   if (W.bakery){ const B = W.bakery; showPile(B.inEgg, B.eggs, 'egg', 3, 12); showPile(B.inWheat, B.wheat, 'wheat', 3, 12); showPile(B.out, B.cakes, 'cake', 3, 18); }
+  if (W.trees) for (const t of W.trees){ t.fruit.forEach((m, i) => { m.visible = i < t.n; });
+    const hides = Math.abs(player.x - t.x) < 1.4 && t.z - player.z > 0 && t.z - player.z < 2.4, o = t.crown.material; o.opacity += ((hides ? .35 : 1) - o.opacity) * Math.min(1, dt * 8); }
+  if (W.press){ const J = W.press; showPile(J.inA, J.apples, 'apple', 3, 12); showPile(J.out, J.juice, 'juice', 3, 15); J.screw.position.y = 1.5 - (J.t > 0 ? Math.sin(J.t / JUICE_SECS * Math.PI) * .35 : 0); }
+  if (W.barn){ showPile(W.barn.out, W.barn.pile, 'milk', 5, 20); wander(W.barn.cows, 1.4, 5.1, -1.3, .8, dt, .45, now); }
+  if (W.coops[0].pets) wander(W.coops[0].pets, .5, 2.6, -1.1, 1.1, dt, .8, now);
+  if (W.nest){ const N = W.nest, w = Math.max(0, Math.sin(now * 1.1)) ** 8; N.egg.rotation.z = Math.sin(now * 30) * .16 * w; place(N.label, NEST[0], .2, NEST[1] + .8, near([player.x, player.z], NEST, 6)); }
+  if (W.truck){ const K = W.truck, c = save.orders.cur, L = K.label; K.g.position.x = K.x; K.g.position.y = K.mode === 'leaving' || K.mode === 'coming' ? Math.abs(Math.sin(now * 16)) * .04 : 0; K.g.rotation.y = K.mode === 'coming' ? Math.PI : 0;
+    if (K.mode === 'here') showPile(K.bed, c ? c.got : 0, c ? c.kind : 'egg', 6, 24); else if (K.mode === 'coming') showPile(K.bed, 0, 'egg');
+    place(L, K.x, 0, DOCK[1] + 1, K.mode === 'here' && !!c); if (c){ const tx = `${c.got} / ${c.n} ${ITEMS[c.kind].name}${c.kind === 'wheat' || c.kind === 'milk' || c.kind === 'juice' ? '' : 's'}`; if (L.dataset.k !== tx){ L.dataset.k = tx; L.querySelector('b').textContent = 'Order ' + (save.orders.done + 1) + ' of ' + ORDERS_A_DAY; L.querySelector('span').textContent = tx; L.querySelector('i').textContent = fmt(c.pay); } } }
   // pads: fill, bob, labels
   for (const [, v] of W.pads){
     const k = v.paid / v.p.cost; v.fill.scale.set(2.2 * Math.sqrt(k), 1, 2.2 * Math.sqrt(k));
     v.g.children[0].rotation.y = now * .4;
     const s = toScreen(v.p.at[0], .3, v.p.at[1] + 1.3), L = v.label;
     L.style.transform = `translate(${s.x}px,${s.y}px) translate(-50%,0)`; L.style.display = s.behind ? 'none' : '';
-    const left = v.p.cost - v.paid, lk = padLocked(v.p); L.querySelector('i').textContent = lk ? (daysPlayed() < (v.p.day || 0) ? 'Opens tomorrow' : 'Coming soon') : fmt(left); L.classList.toggle('can', save.coins > 0 && !lk); L.classList.toggle('lock', lk);
+    const left = v.p.cost - v.paid, lk = padLocked(v.p); L.querySelector('i').textContent = lk ? 'Free tomorrow' : fmt(left); L.classList.toggle('can', save.coins > 0 && !lk); L.classList.toggle('lock', lk);
   }
   for (const p of pops){ p.t += dt; const k = Math.min(1, p.t / .55); p.g.scale.setScalar(k < 1 ? 1 + Math.sin(k * Math.PI) * .25 - (1 - k) * .9 : 1); }
   for (let i = pops.length - 1; i >= 0; i--) if (pops[i].t > .55){ pops[i].g.scale.setScalar(1); pops.splice(i, 1); }
@@ -570,6 +729,13 @@ function draw(now, dt){
   $('coins').textContent = fmt(save.coins); if (coinBump > 0){ coinBump = Math.max(0, coinBump - dt * 4); $('coinbox').style.transform = `scale(${1 + coinBump * .18})`; }
   updateGoal();
   renderer.render(scene, camera);
+}
+// a DOM label at a point in the world
+function place(el, x, y, z, on){ const s = toScreen(x, y, z); el.style.display = on && !s.behind ? '' : 'none'; if (on) el.style.transform = `translate(${s.x}px,${s.y}px) translate(-50%,0)`; }
+function wander(list, x0, x1, z0, z1, dt, v, now){
+  for (const m of list){ const u = m.userData; let dx = u.tx - m.position.x, dz = u.tz - m.position.z, d = Math.hypot(dx, dz);
+    if (d < .1){ if (Math.random() < dt * .4){ u.tx = x0 + Math.random() * (x1 - x0); u.tz = z0 + Math.random() * (z1 - z0); } continue; }
+    m.position.x += dx / d * Math.min(d, dt * v); m.position.z += dz / d * Math.min(d, dt * v); m.rotation.y = Math.atan2(-dz, dx); u.walk(now + m.id); }
 }
 function showStack(g, carry){
   const key = carry.join(); if (g.userData.key === key) return; g.userData.key = key;
@@ -592,33 +758,61 @@ function awayEarnings(secs){
   if (built('helper3') && built('helper2')) coins += Math.min(1 / BAKE_SECS, .3) * secs * ITEMS.cake.value;
   // never more than about one and a half purchases' worth: coming back should help, not skip the game
   const v = nextPad(); const ceiling = v ? (v.p.cost - v.paid) * 1.5 : 2000;
-  return Math.floor(Math.min(coins * OFFLINE_SHARE, ceiling));
+  if (built('helper5') && built('helper4')) coins += .25 * secs * ITEMS.juice.value;
+  if (W.press) for (const t of W.trees) t.n = 3; if (W.barn) W.barn.pile = MILK_MAX;
+  return Math.floor(Math.min(coins * OFFLINE_SHARE * sellMult(), ceiling));
 }
-function showAway(secs, coins, real = secs){
-  const h = Math.floor(real / 3600), m = Math.floor(real % 3600 / 60);
+// the card on coming back: coins earned while away, and on a new day everything that is new
+function showAway(secs, coins, real, news){
+  const h = Math.floor(real / 3600), m = Math.max(1, Math.floor(real % 3600 / 60));
+  $('awayTitle').textContent = news.length ? 'Good morning, farmer!' : 'Welcome back!';
   $('awayTime').textContent = h >= 48 ? `${Math.floor(h / 24)} days` : h ? `${h} h ${m} min` : `${m} min`;
-  $('awayCoins').textContent = fmt(coins);
-  $('awayNote').textContent = coins ? (real > OFFLINE_CAP ? 'Your farmhands work for up to 2 hours while you are away.' : 'Your farmhands kept selling while you were away.') : 'Your hens filled their trays. Hire a Farmhand to earn coins while you are away.';
+  $('awayCoins').textContent = fmt(coins); $('awayCoins').style.display = coins ? '' : 'none';
+  $('awayNote').textContent = coins ? (real > OFFLINE_CAP ? 'Your farmhands work for up to 2 hours while you are away.' : 'Your farmhands kept selling while you were away.') : 'Your hens filled their trays.' + (built('helper1') ? '' : ' Hire a Farmhand to earn coins while you are away.');
+  $('awayNews').replaceChildren(...news.map(([a, b]) => { const d = document.createElement('div'), t = document.createElement('b'), u = document.createElement('span'); t.textContent = a; u.textContent = b; d.append(t, u); return d; }));
+  $('awayOk').textContent = news.length ? "Let's go!" : 'Collect';
   $('away').classList.add('on');
-  $('awayOk').onclick = () => { $('away').classList.remove('on'); if (coins){ addCoins(coins, player.x, player.z); Sound.init(); Sound.coin(); } persist(); };
+  $('awayOk').onclick = () => { $('away').classList.remove('on'); Sound.init(); if (coins){ addCoins(coins, player.x, player.z); Sound.coin(); } if (news.length){ Sound.build(); } persist(); };
 }
+// a new calendar day: count the visit, hatch the egg, open the next area
+function newDay(){
+  const k = dayKey(), news = []; if (k <= save.last) return news;           // a clock set back is not a new day
+  save.last = k; save.day++;
+  if (save.egg && save.hatched < BREEDS.length){ save.egg = false; const b = BREEDS[save.hatched++]; news.push([b[0] + ' hatched!', `${save.hatched === 1 ? 'Your first rare hen adds' : 'Your ' + save.hatched + ' rare hens add'} ${save.hatched * 5}% to every sale`]); }
+  for (const p of openDays(false)) news.push([p.name + ' is open', p.id === 'orchard' ? 'Free, and full of apples to pick and sell' : 'Free, with two cows giving milk']);
+  if (built('coop2')) news.push(['3 new truck orders', 'They pay double']);
+  return news;
+}
+// what is waiting tomorrow, in the calendar card
+function tomorrowList(){
+  const out = [], p = PADS.find(p => p.day && !built(p.id));
+  if (p && p.req.every(built)) out.push([p.name, 'Opens free']);
+  if (save.egg) out.push(['Your mystery egg hatches', 'A new hen, and +5% on everything you sell']);
+  out.push(['3 new truck orders', 'They pay double']); return out;
+}
+function showCalendar(){
+  const row = ([a, b]) => { const d = document.createElement('div'), t = document.createElement('b'), u = document.createElement('span'); t.textContent = a; u.textContent = b; d.append(t, u); return d; };
+  $('calToday').textContent = built('coop2') ? `Today: ${save.orders.done} of ${ORDERS_A_DAY} truck orders done` : 'Build a second coop to start truck orders';
+  $('calNews').replaceChildren(...tomorrowList().map(row)); $('cal').classList.add('on');
+}
+$('calBtn').onclick = showCalendar; $('calOk').onclick = () => $('cal').classList.remove('on');
 
 /* ================= Boot and loop ================= */
-function syncPiles(){ for (const c of W.coops) save.piles[c.id] = c.pile; if (W.bakery){ save.piles.bEgg = W.bakery.eggs; save.piles.bWheat = W.bakery.wheat; save.piles.cakes = W.bakery.cakes; } }
+function syncPiles(){ if (W.press){ save.piles.pApple = W.press.apples; save.piles.juice = W.press.juice; } if (W.barn) save.piles.milk = W.barn.pile; for (const c of W.coops) save.piles[c.id] = c.pile; if (W.bakery){ save.piles.bEgg = W.bakery.eggs; save.piles.bWheat = W.bakery.wheat; save.piles.cakes = W.bakery.cakes; } }
 let last = performance.now();
 function frame(t){
   requestAnimationFrame(frame);
   const dt = Math.min(.05, Math.max(0, (t - last) / 1000)); last = t;
-  try { if (!$('away').classList.contains('on')) step(dt); draw(t / 1000, dt); } catch(err){ if (!frame.err){ frame.err = 1; console.error('Coop Valley frame error', err); } }
+  try { if (!document.querySelector('.screen.on')) step(dt); draw(t / 1000, dt); } catch(err){ if (!frame.err){ frame.err = 1; console.error('Coop Valley frame error', err); } }
 }
 function boot(){
   repair(); saveLoaded = true;
   stallBuild(); coopBuild('coop1');
   for (const id of save.built) applyBuilt(id, false);
   padSync(); $('mute').classList.toggle('off', save.muted);
-  const away = save.seen ? (Date.now() - save.seen) / 1000 : 0;
-  save.sessions++;
-  if (away > 120){ const secs = Math.min(away, OFFLINE_CAP); const coins = awayEarnings(secs); showAway(secs, coins, away); }
+  const away = save.seen ? (Date.now() - save.seen) / 1000 : 0, news = newDay();
+  save.sessions++; openDays(false); nestSync(); breedHens();
+  if (away > 120 || news.length){ const secs = clamp(away, 0, OFFLINE_CAP), coins = awayEarnings(secs); showAway(secs, coins, Math.max(0, away), news); }
   persist(); updateGoal(true);
   if (save.built.length || save.sold > 20) hideHint();
   requestAnimationFrame(t => { last = t; frame(t); });
@@ -629,6 +823,6 @@ document.addEventListener('visibilitychange', () => { if (document.hidden){ sync
 Portal.loadSave(SAVE_KEY).then(s => { save = parse(s); boot(); });
 
 if (DEBUG) window.__cv = {
-  get save(){ return save; }, W, player, PADS, input, step, cap, speed, built, padOpen, nextPad, layRate, awayEarnings,
+  get save(){ return save; }, W, player, PADS, input, step, cap, speed, built, padOpen, nextPad, layRate, awayEarnings, newDay, tomorrowList, BREEDS, sellMult,
   setView(w, h){ camera.aspect = w / h; camera.updateProjectionMatrix(); },
 };
