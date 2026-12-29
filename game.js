@@ -3,6 +3,7 @@
 // and the farm keeps earning a little while you're away.
 import * as THREE from './three.module.min.js';
 import { person, animate, swayStack, OUTFITS } from './people.js';
+import { createExtras, repairExtras, JETTY } from './extras.js';
 
 const Portal = window.Portal;
 const $ = id => document.getElementById(id);
@@ -48,6 +49,7 @@ const PADS = [
   { id: 'helper4', name: 'Apple picker',   sub: 'Fills the juice press', cost: 300, at: [-8, 13],   req: ['press'] },
   { id: 'helper5', name: 'Juice seller',   sub: 'Sells your juice',     cost: 800,  at: [-1, 8.6],  req: ['helper4'] },
   { id: 'meadow',  name: 'Cow meadow',     sub: 'New area, free',       cost: 0,    at: [6, -9],    req: ['orchard'], day: 2 },
+  { id: 'pond',    name: 'Fishing pond',   sub: 'New area, free',       cost: 0,    at: [15.4, 8.6], req: ['meadow', 'gate2'], day: 3 },
   { id: 'cows2',   name: 'More cows',      sub: 'Twice the milk',       cost: 600,  at: [8.6, -8.6], req: ['meadow'] },
 ];
 const padById = id => PADS.find(p => p.id === id);
@@ -56,12 +58,13 @@ const TREES = [-19, -16, -13, -10].flatMap(x => [9, 12.5].map(z => [x, z])), PRE
 const APPLE_GROW = 7, JUICE_SECS = 2.4, PRESS_MAX = 24, JUICE_MAX = 20, MILK_MAX = 20;
 // hens that hatch overnight: one new breed per day visited; each adds 5% to everything you sell
 const BREEDS = [['Brown hen', 0xb8743c, 0x8a4f22], ['Ginger hen', 0xec9442, 0xc0661f], ['Speckled hen', 0xcfc7ba, 0x7e7870], ['Midnight hen', 0x3d3635, 0x5c524e], ['Blue hen', 0x8ea4c8, 0x5f7399], ['Rose hen', 0xf3a6bd, 0xd5708f], ['Golden hen', 0xffd24a, 0xe2a10f]];
-const sellMult = () => (1 + .05 * save.hatched) * (1 + .1 * save.market);
+const pk = id => (save.perks && save.perks[id]) || 0;        // perks chosen on levelling up
+const sellMult = () => (1 + .05 * save.hatched) * (1 + .1 * save.market) * (1 + .05 * pk('price'));
 const STALL = [5, 4], BAKERY = [20, -13];   // tall buildings stand at the back, so they never hide the player
 const FIELD1 = { x0: 15.5, z0: -9, cols: 4, rows: 3 }, FIELD2 = { x0: 24.5, z0: -9, cols: 3, rows: 3 };
 const LAY_EVERY = 5;                 // seconds per egg per hen, before feed
 const COOP_MAX = 30, BAKE_SECS = 2.6, BAKE_IN_MAX = 20, CAKE_MAX = 24, WHEAT_GROW = 9;
-const OFFLINE_CAP = 2 * 3600, OFFLINE_SHARE = .5;
+const OFFLINE_SHARE = .5, offlineCap = () => (2 + pk('night')) * 3600;
 
 /* ================= Save ================= */
 const SAVE_KEY = 'coopvalley.v1';
@@ -81,6 +84,7 @@ function repair(){
   for (const k of ['caught', 'foxes', 'cakes']) save[k] = Math.floor(n(save[k]));
   save.fits = Array.isArray(save.fits) ? save.fits.filter(id => typeof id === 'string') : [];
   if (!OUTFITS.some(o => o.id === save.outfit && fitOpen(o))) save.outfit = OUTFITS[0].id;
+  repairExtras(save);
   save.egg = save.egg === true; save.hatched = Math.min(BREEDS.length, Math.floor(n(save.hatched))); save.frac = n(save.frac) < 1 ? n(save.frac) : 0;
   if (!save.orders || typeof save.orders !== 'object' || save.orders.day !== dayKey()) save.orders = { day: dayKey(), done: 0, got: 0, cur: null };
   if (save.orders.cur && !(ITEMS[save.orders.cur.kind] && save.orders.cur.n > 0)) save.orders.cur = null;
@@ -215,7 +219,7 @@ function hensPerCoop(){ return 3 + (built('feed1') ? 1 : 0) + (built('feed2') ? 
 function setHens(c){
   while (c.hens.length < hensPerCoop()){ const h = chicken(); h.position.set(.6 + Math.random() * 2, 0, -1 + Math.random() * 2); h.userData.tx = h.position.x; h.userData.tz = h.position.z; c.g.add(h); c.hens.push(h); }
 }
-function layRate(){ return 1 / LAY_EVERY * (1 + (built('feed1') ? .3 : 0) + (built('feed2') ? .4 : 0)); }
+function layRate(){ return 1 / LAY_EVERY * (1 + (built('feed1') ? .3 : 0) + (built('feed2') ? .4 : 0)) * (1 + .1 * pk('hens')); }
 function showPile(group, n, kind, cols = 4, max = 20){
   const want = Math.max(0, Math.min(n, max)), u = group.userData, pile = u.piles || (u.piles = {}); if (u.n === want && u.kind === kind) return;
   if (u.kind && u.kind !== kind && pile[u.kind]) pile[u.kind].visible = false; u.n = want; u.kind = kind;
@@ -342,7 +346,7 @@ function stepTruck(dt, me){
     if (tick.order <= 0 && near(me, K.zone, 1.8)){
       const i = player.carry.lastIndexOf(c.kind);
       if (i >= 0 && c.got < c.n){ player.carry.splice(i, 1); c.got++; tick.order = .07; Sound.pick(4); fly(c.kind, me, [K.x - .5, DOCK[1]]); }
-      if (c.got >= c.n){ addCoins(c.pay, K.x, DOCK[1] - 1); O.done++; O.got += c.pay; O.cur = null; showPile(K.bed, c.n, c.kind, 6, 24); K.mode = 'leaving'; Sound.build(); buzz([20, 40, 30]); floatText('ORDER DONE!', K.x, 2.6, DOCK[1] - 1, 'built'); cheer(); persist(); }
+      if (c.got >= c.n){ addCoins(c.pay, K.x, DOCK[1] - 1); O.done++; X.bump('orders'); O.got += c.pay; O.cur = null; showPile(K.bed, c.n, c.kind, 6, 24); K.mode = 'leaving'; Sound.build(); buzz([20, 40, 30]); floatText('ORDER DONE!', K.x, 2.6, DOCK[1] - 1, 'built'); cheer(); persist(); }
     }
   } else if (K.mode === 'leaving'){ K.v = Math.min(9, (K.v || 0) + dt * 5); K.x += K.v * dt; if (K.x > 34){ K.v = 0; if (O.done >= ORDERS_A_DAY){ K.mode = 'done'; K.x = 60; toast('All orders done. The truck is back tomorrow!'); } else { K.mode = 'away'; K.wait = 45; } } }
   else if (K.mode === 'away'){ K.wait -= dt; if (K.wait <= 0) K.mode = 'coming'; }
@@ -393,6 +397,7 @@ function applyBuilt(id, fresh){
   if (id === 'press'){ pressBuild(); if (fresh) popIn(W.press.g); }
   if (id === 'meadow'){ barnBuild(); if (fresh) popIn(W.barn.g); }
   if (id === 'cows2') setCows();
+  if (id === 'pond' && booted) X.pondBuild();
   if (id === 'coop2') nestSync();
   if (id === 'dog'){ dogBuild(); if (fresh){ Sound.bark(); first('dog', 'Your dog digs up coins and chases foxes'); } }
   if (id.startsWith('helper')){ const h = helperBuild(id); if (fresh) popIn(h.p); }
@@ -411,16 +416,17 @@ function wear(id){
   const o = OUTFITS.find(o => o.id === id) || OUTFITS[0], g = person(o); g.userData.rot = player.p.userData.rot; scene.remove(player.p); player.p.traverse(m => m.geometry && m.geometry.dispose()); player.p = g; scene.add(g); g.position.set(player.x, 0, player.z);
 }
 const cheer = () => { player.p.userData.hop = 1; };
-const cap = () => 6 + (built('basket1') ? 4 : 0) + (built('basket2') ? 6 : 0);
-const speed = () => 5.2 * (1 + (built('boots1') ? .2 : 0) + (built('boots2') ? .2 : 0));
+const cap = () => 6 + (built('basket1') ? 4 : 0) + (built('basket2') ? 6 : 0) + 2 * pk('hands');
+const speed = () => 5.2 * (1 + (built('boots1') ? .2 : 0) + (built('boots2') ? .2 : 0)) * (1 + .05 * pk('feet'));
 const input = { x: 0, z: 0, keys: {}, stick: null };
 addEventListener('keydown', e => {
   if (/^(Arrow|Key[WASD])/.test(e.code)){ input.keys[e.code] = true; e.preventDefault(); firstInput(); }
   if (e.code === 'KeyM') toggleMute();
+  if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat && !document.querySelector('.screen.on')){ e.preventDefault(); firstInput(); X.tap(); }
 });
 addEventListener('keyup', e => { input.keys[e.code] = false; });
 addEventListener('blur', () => { input.keys = {}; input.stick = null; showStick(); });
-canvas.addEventListener('pointerdown', e => { input.stick = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY }; try { canvas.setPointerCapture(e.pointerId); } catch(err){} showStick(); firstInput(); });
+canvas.addEventListener('pointerdown', e => { input.stick = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY }; try { canvas.setPointerCapture(e.pointerId); } catch(err){} showStick(); firstInput(); X.tap(); });
 canvas.addEventListener('pointermove', e => { const s = input.stick; if (s && s.id === e.pointerId){ s.x = e.clientX; s.y = e.clientY; showStick(); } });
 const endStick = e => { if (input.stick && input.stick.id === e.pointerId){ input.stick = null; showStick(); } };
 canvas.addEventListener('pointerup', endStick); canvas.addEventListener('pointercancel', endStick);
@@ -481,7 +487,7 @@ function toScreen(x, y, z){ v3.set(x, y, z).project(camera); return { x: (v3.x +
 
 /* ================= Economy ================= */
 function addCoins(n, x, z){
-  save.coins += n; save.earned += n; bumpCoins();
+  save.coins += n; save.earned += n; X.bump('earn', n); bumpCoins();
   if (x != null) floatText('+' + fmt(n), x, 1.8, z, 'coin');
 }
 let coinBump = 0;
@@ -494,6 +500,7 @@ function step(dt){
   // player movement (no running off the farm)
   readInput();
   const sp = speed();
+  if (X.busy() && X.dash && X.dash.ready > 0) input.x = input.z = 0;
   const grip = 1 - Math.exp(-dt * (input.x || input.z ? 11 : 15)); player.vx = lerp(player.vx, input.x * sp, grip); player.vz = lerp(player.vz, input.z * sp, grip);
   player.x = clamp(player.x + player.vx * dt, -22, 31); player.z = clamp(player.z + player.vz * dt, -16, 15);
   for (const b of solids()){ const dx = player.x - b[0], dz = player.z - b[1]; if (Math.abs(dx) < b[2] && Math.abs(dz) < b[3]){ if (b[2] - Math.abs(dx) < b[3] - Math.abs(dz)){ player.x = b[0] + Math.sign(dx || 1) * b[2]; if (Math.abs(input.x) > .5 && Math.abs(input.z) < .45 && input.x * dx < 0) player.z += Math.sign(dz || 1) * sp * .6 * dt; }
@@ -515,7 +522,7 @@ function step(dt){
   if (J){ if (J.apples >= 2 && J.juice < JUICE_MAX){ J.t += dt; if (J.t >= JUICE_SECS){ J.t = 0; J.apples -= 2; J.juice++; } } else J.t = 0; }
   if (Bn && Bn.pile < MILK_MAX){ Bn.t += dt * Bn.cows.length / 7; while (Bn.t >= 1 && Bn.pile < MILK_MAX){ Bn.t--; Bn.pile++; } }
   // the player picks up, drops and sells by standing in a zone
-  for (const k in tick) tick[k] -= dt;
+  for (const k in tick) tick[k] = X.dash ? .3 : tick[k] - dt;                 // in a dash nothing is picked up, sold or paid for
   const full = player.carry.length >= cap();
   if (!full && tick.pick <= 0){
     const c = W.coops.find(c => c.pile > 0 && near(me, c.tray, 1.6));
@@ -544,7 +551,7 @@ function step(dt){
   }
   // helpers
   for (const h of W.helpers) stepHelper(h, dt);
-  stepEvents(dt, me); stepDog(dt, me); stepFolk(dt); stepFits(dt);
+  X.step(dt, me); stepEvents(dt, me); stepDog(dt, me); stepFolk(dt); stepFits(dt);
   // flying items
   for (const f of W.fly){ f.t += dt / f.dur; const k = Math.min(1, f.t), to = f.to; f.m.position.set(lerp(f.from[0], to[0], k), lerp(f.from[1], 1, k) + Math.sin(k * Math.PI) * 1.2, lerp(f.from[2], to[1], k)); }
   for (const f of W.fly) if (f.t >= 1){ scene.remove(f.m); f.onLand && f.onLand(); }
@@ -558,13 +565,14 @@ function solids(){
   if (W.barn) s.push([BARN[0] - 1, BARN[1] - .6, 1.6, 1.5], [BARN[0] + 3.2, BARN[1] - .5, 2.6, 1.5]);
   if (W.truck && W.truck.mode === 'here') s.push([DOCK[0], DOCK[1], 1.8, .9]);
   if (W.trees) for (const t of W.trees) s.push([t.x, t.z, .3, .3]);
+  s.push(...X.solids); if (W.pond) s.push([23.2, 8.6, 3.2, 3], [23.2, 8.6, 4.1, 1.7]);
   if (W.bakery) s.push([BAKERY[0], BAKERY[1] - 1, 2.2, 1.7], [BAKERY[0] - 2.6, BAKERY[1] + .4, .75, 1.6], [BAKERY[0] + 2.7, BAKERY[1] + 1.4, .75, .6]);
   if (!built('gate2')) s.push([12, .5, .25, 12.5]);
   return s;
 }
 function takeItem(who, kind, from){
   who.carry.push(kind);
-  if (who === player){ Sound.pick(who.carry.length); if (who.carry.length >= cap()) floatText('FULL', player.x, 2.4, player.z, 'full'); }
+  if (who === player){ if (kind === 'apple') X.bump('apple'); Sound.pick(who.carry.length); if (who.carry.length >= cap()) floatText('FULL', player.x, 2.4, player.z, 'full'); }
   fly(kind, from, [who.x, who.z], null, .4);
 }
 let sale = null;
@@ -573,14 +581,14 @@ function sellOne(who){
   if (who === player){ if (!sale) sale = { n: 0, sum: 0, t: 0, el: null }; sale.n++; sale.t = 0; }
   const mine = who === player ? sale : null;
   fly(kind, [who.x, who.z], W.stall.zone, () => {
-    save.sold++; if (kind === 'cake') save.cakes++;
+    save.sold++; if (kind === 'cake') save.cakes++; if (kind !== 'apple') X.bump(kind);
     if (mine){ addCoins(v); mine.sum += v; Sound.coin(Math.min(14, mine.n)); } else { addCoins(v, STALL[0], STALL[1]); if (near([player.x, player.z], STALL, 9)) Sound.coin(0, .35); }
   });
 }
 function stepSale(dt){
   if (!sale) return; sale.t += dt; if (sale.t < .55) return;
   if (sale.sum > 0) floatText('+' + fmt(sale.sum), STALL[0], 2.6, STALL[1], 'coin big');
-  if (sale.n >= 10){ const b = Math.max(1, Math.round(sale.sum * .1)); addCoins(b); floatText('BIG SALE +' + fmt(b), STALL[0], 3.5, STALL[1], 'built'); cheer(); }
+  if (sale.n >= 10){ X.bump('big'); const b = Math.max(1, Math.round(sale.sum * .1)); addCoins(b); floatText('BIG SALE +' + fmt(b), STALL[0], 3.5, STALL[1], 'built'); cheer(); }
   sale = null;
 }
 function dropToPress(who){
@@ -601,6 +609,7 @@ function dropToBakery(who){
 }
 function buildPad(id){
   const v = W.pads.get(id); delete save.piles['pad_' + id];
+  X.bump('built');
   if (v.p.repeat){ save.market++; v.paid = 0; Sound.build(); buzz([20, 40, 30]); floatText(`Market level ${save.market + 1}!`, v.p.at[0], 2.2, v.p.at[1], 'built'); popIn(W.stall.g); persist(); updateGoal(true); return; }
   save.built.push(id);
   Sound.build(); buzz([20, 40, 30]); Portal.happytime && Portal.happytime();
@@ -624,11 +633,11 @@ const nearest = (list, h) => list.reduce((m, f) => Math.hypot(f.x - h.x, f.z - h
 function bulky(){
   const b = [[STALL[0], STALL[1] - .6, 1.75, .8]]; for (const c of W.coops) b.push([c.x + .3, c.z, 2.8, 1.65]);
   if (W.bakery) b.push([BAKERY[0], BAKERY[1] - 1, 2.2, 1.7]); if (W.barn) b.push([BARN[0] + 1.6, BARN[1] - .5, 4.3, 1.6]); if (W.press) b.push([PRESS[0], PRESS[1], 1, .85]);
-  if (W.truck && W.truck.mode === 'here') b.push([DOCK[0], DOCK[1], 1.9, 1]); return b;
+  if (W.truck && W.truck.mode === 'here') b.push([DOCK[0], DOCK[1], 1.9, 1]); b.push(...X.solids); return b;
 }
 function moveTo(h, tx, tz, dt){
   const dx = tx - h.x, dz = tz - h.z, d = Math.hypot(dx, dz); if (d < .15){ h.stuck = 0; return true; }
-  const s = Math.min(d, h.speed * dt); let mx = dx / d * s, mz = dz / d * s; h.ghost = Math.max(0, (h.ghost || 0) - dt);
+  const s = Math.min(d, h.speed * (h.cap ? 1 + .1 * pk('crew') : 1) * dt); let mx = dx / d * s, mz = dz / d * s; h.ghost = Math.max(0, (h.ghost || 0) - dt);
   if (!h.ghost) for (const b of bulky()){
     if (Math.abs(tx - b[0]) < b[2] && Math.abs(tz - b[1]) < b[3]) continue;                          // it has business inside this one
     const nx = h.x + mx - b[0], nz = h.z + mz - b[1]; if (Math.abs(nx) >= b[2] || Math.abs(nz) >= b[3]) continue;
@@ -665,7 +674,7 @@ function stepHelper(h, dt){
 // golden hen: catch it. fox: chase it off before it empties a tray. rush: everything sells double. gift: a crate full of coins
 let evIn = 22, evLast = '';
 const evBusy = () => W.loose || W.fox || W.rush || W.gift;
-const treat = () => Math.max(5, Math.round((3 + layRate() * hensPerCoop() * W.coops.length * 11) * Math.sqrt(sellMult())));      // a reward that grows with the farm
+const treat = () => Math.max(5, Math.round((3 + layRate() * hensPerCoop() * W.coops.length * 11) * Math.sqrt(sellMult()) * (1 + .15 * pk('luck'))));      // a reward that grows with the farm
 const eastX = () => built('gate2') ? 29 : 11;
 function startEvent(kind){
   evLast = kind;
@@ -686,7 +695,7 @@ function stepEvents(dt, me){
   if (W.loose) stepLoose(dt, me); if (W.fox) stepFox(dt, me); if (W.gift) stepGift(dt, me);
   if (W.rush && (W.rush.t -= dt) <= 0) W.rush = null;
   stepDrops(dt, me); stepSale(dt);
-  if (evBusy() || !built('basket1')) return;
+  if (evBusy() || !built('basket1') || X.busy()) return;
   evIn -= dt; if (evIn > 0) return;
   evIn = 24 + Math.random() * 18; const c = bestCoop(), can = ['hen'];
   if (built('feed1')){ can.push('gift'); if (c && c.pile >= 6) can.push('fox'); } if (built('helper1')) can.push('rush');
@@ -702,14 +711,14 @@ function stepLoose(dt, me){
   if (L.x <= -20 || L.x >= eastX()) L.vx *= -1; if (L.z <= -15 || L.z >= 14) L.vz *= -1;
   if (d < .95){
     const bonus = treat(); addCoins(bonus, L.x, L.z); Sound.cluck(); Sound.coin(7); floatText('CAUGHT!', L.x, 2.4, L.z, 'built'); buzz(30); cheer(); for (let k = 0; k < 6; k++) puff(L.x, L.z);
-    scene.remove(L.m); W.loose = null; save.caught++;
+    scene.remove(L.m); W.loose = null; save.caught++; X.bump('caught');
   } else if (L.life <= 0){ floatText('It went home', L.x, 2, L.z); scene.remove(L.m); W.loose = null; }
 }
 const FOX_TAKES = 12;
 function scareFox(who){
   const F = W.fox; F.mode = 'flee'; F.c.pile = Math.min(COOP_MAX, F.c.pile + F.got); F.got = 0; F.face = null; Sound.yelp(); for (let k = 0; k < 7; k++) puff(F.x, F.z);
   if (who === 'dog'){ floatText('Good dog!', F.x, 2.2, F.z, 'built'); return; }
-  save.foxes++; addCoins(Math.round(treat() * .8), F.x, F.z); floatText('SHOO!', F.x, 2.4, F.z, 'built'); buzz(40); cheer();
+  save.foxes++; X.bump('foxes'); addCoins(Math.round(treat() * .8), F.x, F.z); floatText('SHOO!', F.x, 2.4, F.z, 'built'); buzz(40); cheer();
 }
 function stepFox(dt, me){
   const F = W.fox, go = (x, z, v) => { const dx = x - F.x, dz = z - F.z, d = Math.hypot(dx, dz); F.face = Math.atan2(-dz, dx); F.v = v; if (d < .2) return true; F.x += dx / d * Math.min(d, v * dt); F.z += dz / d * Math.min(d, v * dt); return false; };
@@ -723,7 +732,7 @@ function stepFox(dt, me){
 }
 function stepGift(dt, me){
   const K = W.gift; K.t += dt; K.life -= dt; const fell = K.y > 0; K.y = Math.max(0, K.y - dt * 4); if (fell && K.y === 0){ for (let k = 0; k < 8; k++) puff(K.x, K.z); Sound.pick(1); }
-  if (K.y < .5 && near(me, [K.x, K.z], 1.5)){ const v = Math.max(1, Math.round(treat() * 1.6 / 10)); scatter(K.x, K.z, 10, v); Sound.build(); floatText('GIFT!', K.x, 2.4, K.z, 'built'); buzz([20, 40, 30]); cheer(); scene.remove(K.m); W.gift = null; }
+  if (K.y < .5 && near(me, [K.x, K.z], 1.5)){ const v = Math.max(1, Math.round(treat() * 1.6 / 10)); scatter(K.x, K.z, 10, v); Sound.build(); X.bump('gifts'); floatText('GIFT!', K.x, 2.4, K.z, 'built'); buzz([20, 40, 30]); cheer(); scene.remove(K.m); W.gift = null; }
   else if (K.life <= 0){ scene.remove(K.m); W.gift = null; }
 }
 // coins on the ground: run through them, they jump to you
@@ -734,7 +743,7 @@ function stepDrops(dt, me){
   dropT -= dt; if (dropT <= 0) dropRun = 0;
   for (const c of drops){
     c.t += dt; c.vy -= 16 * dt; c.y += c.vy * dt; if (c.y < .3){ c.y = .3; c.vy *= -.45; c.vx *= .6; c.vz *= .6; }
-    const dx = me[0] - c.x, dz = me[1] - c.z, d = Math.hypot(dx, dz) || 1; if (c.t > .45 && d < 2.6){ c.vx = dx / d * 9; c.vz = dz / d * 9; }
+    const dx = me[0] - c.x, dz = me[1] - c.z, d = Math.hypot(dx, dz) || 1; if (c.t > .45 && d < 2.6 + 1.3 * pk('magnet')){ c.vx = dx / d * 9; c.vz = dz / d * 9; }
     c.x = clamp(c.x + c.vx * dt, -21, 30); c.z = clamp(c.z + c.vz * dt, -15, 14.5);
     if (c.t > .45 && d < .7){ c.done = 1; addCoins(c.v); Sound.coin(Math.min(14, dropRun++)); dropT = 1; floatText('+' + fmt(c.v), c.x, 1.3, c.z, 'coin'); }
     else if (c.t > 25){ c.done = 1; addCoins(c.v); }                                  // never lost: what is left behind still counts
@@ -753,7 +762,7 @@ function stepDog(dt, me){
   if (D.mode === 'dig'){ if (go(D.dx, D.dz, 6.5, .15)){ D.dig += dt; if (Math.random() < dt * 9) puff(D.x + Math.cos(D.face) * .4, D.z - Math.sin(D.face) * .4, .2); if (D.dig > 1.3){ scatter(D.x, D.z, 4, Math.max(1, Math.round(treat() * .12))); Sound.bark(); D.mode = 'follow'; D.digIn = 34 + Math.random() * 16; } } return; }
   D.digIn -= dt; if (D.digIn <= 0 && player.moving){ D.mode = 'dig'; D.dig = 0; D.dx = clamp(me[0] + (Math.random() - .5) * 5, -20, eastX() - 1); D.dz = clamp(me[1] + 1 + Math.random() * 2, -14, 14); return; }
   const rest = go(player.moving ? me[0] - Math.cos(player.face) * 1.4 : me[0] + (D.x < me[0] ? -1.25 : 1.25), player.moving ? me[1] + Math.sin(player.face) * 1.4 : me[1] - .1, speed() * 1.25, player.moving ? .5 : .2);
-  if (rest && !player.moving){ D.sit = (D.sit || 0) + dt; D.hearts -= dt; if (D.sit > 1.4 && D.hearts <= 0){ D.hearts = 2.2; floatText('\u2665', D.x, 1.4, D.z, 'heart'); } } else D.sit = 0;
+  if (rest && !player.moving){ D.sit = (D.sit || 0) + dt; D.hearts -= dt; if (D.sit > 1.4 && D.hearts <= 0){ D.hearts = 2.2; floatText('\u2665', D.x, 1.4, D.z, 'heart'); X.bump('sit'); } } else D.sit = 0;
 }
 const QUEUE = [[2.6, 3.2], [1.7, 4.3], [2.4, 5.6], [.8, 5.3]];
 function stepFolk(dt){
@@ -767,7 +776,7 @@ function stepFolk(dt){
   for (const f of W.folk){
     f.moving = false; const q = QUEUE[f.slot];
     if (f.mode === 'come'){ if (moveTo(f, q[0], q[1], dt)){ f.mode = 'buy'; f.wait = 1.5 + Math.random() * 3; f.face = Math.atan2(-(STALL[1] - f.z), STALL[0] - f.x); } }
-    else if (f.mode === 'buy'){ f.wait -= dt; if (f.wait <= 0){ f.mode = 'go'; f.carry.push(W.lastSold || 'egg'); fly(W.lastSold || 'egg', STALL, [f.x, f.z]); f.p.userData.hop = 1; } }
+    else if (f.mode === 'buy'){ f.wait -= dt; if (f.wait <= 0){ f.mode = 'go'; f.carry.push(W.lastSold || 'egg'); fly(W.lastSold || 'egg', STALL, [f.x, f.z]); f.p.userData.hop = 1; X.tip(f.x, f.z); } }
     else if (moveTo(f, -26, 4.8, dt)) f.gone = 1;
   }
   for (const f of W.folk) if (f.gone){ scene.remove(f.p); f.p.traverse(m => m.geometry && m.geometry.dispose()); }
@@ -810,7 +819,7 @@ function drawEvents(now, dt){
   for (const c of drops){ c.m.position.set(c.x, c.y, c.z); c.m.rotation.y += dt * 6; }
   // a tag over the surprise, held at the screen's edge when it is out of view
   const el = $('alert'); if (!at) el.style.display = 'none';
-  else { const s = toScreen(at[0], 1.7, at[1]), top = $('hud').getBoundingClientRect().bottom + 26, x = clamp(s.behind ? innerWidth - s.x : s.x, 52, innerWidth - 52), y = clamp(s.behind ? innerHeight : s.y, top, innerHeight - 34); el.style.display = ''; if (el.textContent !== text) el.textContent = text; el.className = text === 'Fox!' ? 'fox' : ''; el.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`; }
+  else { const s = toScreen(at[0], 1.7, at[1]), top = hudH + 34, x = clamp(s.behind ? innerWidth - s.x : s.x, 52, innerWidth - 52), y = clamp(s.behind ? innerHeight : s.y, top, innerHeight - 34); el.style.display = ''; if (el.textContent !== text) el.textContent = text; el.className = text === 'Fox!' ? 'fox' : ''; el.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`; }
   const R = $('rush'); R.classList.toggle('on', !!W.rush); if (W.rush) R.querySelector('i').style.width = 100 * W.rush.t / W.rush.max + '%';
 }
 
@@ -857,6 +866,7 @@ const arrow = (() => { const g = new THREE.Group(); const m = new THREE.MeshBasi
 function guide(){
   // point at the next thing worth doing: an affordable pad, else where the money is
   const v = nextPad(), me = [player.x, player.z]; let to = null;
+  if (X.dash || X.fish){ arrow.visible = false; return; }
   if (W.fox && W.fox.mode !== 'flee') to = [W.fox.x, W.fox.z]; else if (v && save.coins >= Math.min(v.p.cost - v.paid, 1) && (save.coins >= (v.p.cost - v.paid) || (save.coins > 30 && player.carry.length < cap()))) to = v.p.at;
   else if (player.carry.length >= cap() || (player.carry.length && !W.coops.some(c => c.pile > 0))) to = W.stall.zone;
   else { const c = bestCoop(); if (c && !W.helpers.some(h => h.id === 'helper1') ) to = c.tray; else if (v) to = v.p.at; }
@@ -867,7 +877,9 @@ function guide(){
 
 /* ================= Drawing ================= */
 const look = { x: 0, z: 0 }, camPos = new THREE.Vector3(0, 12.5, 13); let camZoom = 1;
+let hudH = 96;
 function resize(){
+  hudH = Math.round($('hud').getBoundingClientRect().bottom); document.documentElement.style.setProperty('--hud', hudH + 'px');
   const w = innerWidth, h = innerHeight; renderer.setPixelRatio(Math.min(devicePixelRatio || 1, touch ? 1.6 : 2)); renderer.setSize(w, h, false);
   camera.aspect = w / h; camera.updateProjectionMatrix();
   camZoom = w < h ? clamp(h / w * .78, 1, 1.75) : 1;          // portrait phones see more of the farm
@@ -887,7 +899,7 @@ function draw(now, dt){
     if (animate(who.p, a, dt) && who === player && v > 3) puff(who.x - Math.cos(who.face) * .25, who.z + Math.sin(who.face) * .25, .16);
     showStack(who.p.userData.stack, who.carry); swayStack(who.p, a, dt);
   }
-  drawEvents(now, dt);
+  drawEvents(now, dt); X.draw(now, dt);
   // coop piles, hens wandering in the run, wheat, bakery trays
   for (const c of W.coops){
     showPile(c.eggs, c.pile, 'egg', 5, 30);
@@ -970,7 +982,7 @@ function showAway(secs, coins, real, news){
   $('awayTitle').textContent = news.length ? 'Good morning, farmer!' : 'Welcome back!';
   $('awayTime').textContent = h >= 48 ? `${Math.floor(h / 24)} days` : h ? `${h} h ${m} min` : `${m} min`;
   $('awayCoins').textContent = fmt(coins); $('awayCoins').style.display = coins ? '' : 'none';
-  $('awayNote').textContent = coins ? (real > OFFLINE_CAP ? 'Your farmhands work for up to 2 hours while you are away.' : 'Your farmhands kept selling while you were away.') : 'Your hens filled their trays.' + (built('helper1') ? '' : ' Hire a Farmhand to earn coins while you are away.');
+  $('awayNote').textContent = coins ? (real > offlineCap() ? `Your farmhands work for up to ${2 + pk('night')} hours while you are away.` : 'Your farmhands kept selling while you were away.') : 'Your hens filled their trays.' + (built('helper1') ? '' : ' Hire a Farmhand to earn coins while you are away.');
   $('awayNews').replaceChildren(...news.map(([a, b]) => { const d = document.createElement('div'), t = document.createElement('b'), u = document.createElement('span'); t.textContent = a; u.textContent = b; d.append(t, u); return d; }));
   $('awayOk').textContent = news.length ? "Let's go!" : 'Collect';
   $('away').classList.add('on');
@@ -981,7 +993,7 @@ function newDay(){
   const k = dayKey(), news = []; if (k <= save.last) return news;           // a clock set back is not a new day
   save.last = k; save.day++;
   if (save.egg && save.hatched < BREEDS.length){ save.egg = false; const b = BREEDS[save.hatched++]; news.push([b[0] + ' hatched!', `${save.hatched === 1 ? 'Your first rare hen adds' : 'Your ' + save.hatched + ' rare hens add'} ${save.hatched * 5}% to every sale`]); }
-  for (const p of openDays(false)) news.push([p.name + ' is open', p.id === 'orchard' ? 'Free, and full of apples to pick and sell' : 'Free, with two cows giving milk']);
+  for (const p of openDays(false)) news.push([p.name + ' is open', { orchard: 'Free, and full of apples to pick and sell', meadow: 'Free, with two cows giving milk', pond: 'Free. Eight kinds of fish to find' }[p.id]]);
   if (built('coop2')) news.push(['3 new truck orders', 'They pay double']);
   return news;
 }
@@ -989,6 +1001,7 @@ function newDay(){
 function tomorrowList(){
   const out = [], p = PADS.find(p => p.day && !built(p.id));
   if (p && p.req.every(built)) out.push([p.name, 'Opens free']);
+  out.push(...X.tomorrow());
   if (save.egg) out.push(['Your mystery egg hatches', 'A new hen, and +5% on everything you sell']);
   out.push(['3 new truck orders', 'They pay double']); return out;
 }
@@ -998,6 +1011,12 @@ function showCalendar(){
   $('calNews').replaceChildren(...tomorrowList().map(row)); $('cal').classList.add('on');
 }
 $('calBtn').onclick = showCalendar; $('calOk').onclick = () => $('cal').classList.remove('on');
+
+/* ================= Goals, levels, the Egg Dash, fishing, the pumpkin and the garden ================= */
+const X = createExtras({ S: () => save, scene, W, player, part, bake, group, GEO, mat, Sound, near, clamp, fmt, dayKey, built, treat, addCoins, floatText, toast, buzz, puff, cheer, persist, place, scatter, popIn, eastX, solids, sellMult, BREEDS,
+  ordersLeft: () => ORDERS_A_DAY - save.orders.done, canBuild: () => !!nextPad(),
+  calm(){ for (const k of ['loose', 'fox', 'gift']) if (W[k]){ scene.remove(W[k].m); W[k] = null; } W.rush = null; } });     // surprises step aside for a dash
+let booted = false;
 
 /* ================= Boot and loop ================= */
 function syncPiles(){ if (W.press){ save.piles.pApple = W.press.apples; save.piles.juice = W.press.juice; } if (W.barn) save.piles.milk = W.barn.pile; for (const c of W.coops) save.piles[c.id] = c.pile; if (W.bakery){ save.piles.bEgg = W.bakery.eggs; save.piles.bWheat = W.bakery.wheat; save.piles.cakes = W.bakery.cakes; } }
@@ -1011,10 +1030,10 @@ function boot(){
   repair(); saveLoaded = true;
   stallBuild(); coopBuild('coop1');
   for (const id of save.built) applyBuilt(id, false);
-  padSync(); $('mute').classList.toggle('off', save.muted); if (save.outfit !== OUTFITS[0].id) wear(save.outfit);
+  X.boot(); booted = true; resize(); padSync(); $('mute').classList.toggle('off', save.muted); if (save.outfit !== OUTFITS[0].id) wear(save.outfit);
   const away = save.seen ? (Date.now() - save.seen) / 1000 : 0, news = newDay();
   save.sessions++; openDays(false); nestSync(); breedHens();
-  if (away > 120 || news.length){ const secs = clamp(away, 0, OFFLINE_CAP), coins = awayEarnings(secs); showAway(secs, coins, Math.max(0, away), news); }
+  if (away > 120 || news.length){ const secs = clamp(away, 0, offlineCap()), coins = awayEarnings(secs); showAway(secs, coins, Math.max(0, away), news); }
   persist(); updateGoal(true);
   if (save.built.length || save.sold > 20) hideHint();
   requestAnimationFrame(t => { last = t; frame(t); });
@@ -1025,6 +1044,6 @@ document.addEventListener('visibilitychange', () => { if (document.hidden){ sync
 Portal.loadSave(SAVE_KEY).then(s => { save = parse(s); boot(); });
 
 if (DEBUG) window.__cv = {
-  get save(){ return save; }, W, player, PADS, input, step, cap, speed, built, padOpen, nextPad, layRate, awayEarnings, newDay, tomorrowList, BREEDS, sellMult, startEvent, OUTFITS, fitOpen, wear, drops, calls: () => renderer.info.render.calls, tris: () => renderer.info.render.triangles, set evIn(v){ evIn = v; },
+  get save(){ return save; }, W, player, PADS, input, step, cap, speed, built, padOpen, nextPad, layRate, awayEarnings, newDay, tomorrowList, X, treat, BREEDS, sellMult, startEvent, OUTFITS, fitOpen, wear, drops, calls: () => renderer.info.render.calls, tris: () => renderer.info.render.triangles, set evIn(v){ evIn = v; },
   setView(w, h){ camera.aspect = w / h; camera.updateProjectionMatrix(); },
 };

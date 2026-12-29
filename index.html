@@ -44,13 +44,13 @@
   .round{flex:none;pointer-events:auto;width:42px;height:42px;border-radius:50%;background:rgba(255,250,238,.95);border:2px solid #fff;box-shadow:0 4px 12px rgba(40,60,20,.25);display:grid;place-items:center}
   .round svg{width:22px;height:22px}
   #mute .x{display:none} #mute.off .x{display:block} #mute.off .w{display:none}
-  @media (max-width:520px){ #hud{flex-wrap:wrap} #goal{order:3;flex-basis:100%;max-width:none} #fitBtn{margin-left:auto} #hud{gap:7px} #coinbox{font-size:18px} }
+  @media (max-width:520px){ #hud{flex-wrap:wrap} #goal{order:3;flex-basis:100%;max-width:none} #bookBtn{margin-left:auto} #hud{gap:7px} #coinbox{font-size:18px} }
   #stick{position:fixed;display:none;width:104px;height:104px;margin:-52px 0 0 -52px;border-radius:50%;background:rgba(255,255,255,.18);border:3px solid rgba(255,255,255,.55);pointer-events:none}
   #knob{position:absolute;left:50%;top:50%;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;background:rgba(255,255,255,.85);box-shadow:0 3px 8px rgba(0,0,0,.2)}
   #hint{position:fixed;left:50%;bottom:calc(28px + env(safe-area-inset-bottom));transform:translateX(-50%);padding:10px 18px;border-radius:16px;background:rgba(40,25,5,.62);color:#fff;font-weight:900;font-size:17px;text-align:center;pointer-events:none;transition:opacity .4s;white-space:nowrap}
   #hint small{display:block;font-size:13px;font-weight:700;color:#ffe3a6}
   #hint.gone{opacity:0}
-  #toast{position:fixed;left:50%;top:calc(96px + env(safe-area-inset-top));transform:translate(-50%,-10px);padding:9px 16px;border-radius:14px;background:#fff;font-weight:900;box-shadow:0 6px 18px rgba(0,0,0,.2);opacity:0;transition:opacity .25s,transform .25s;pointer-events:none;white-space:nowrap}
+  #toast{position:fixed;left:50%;top:calc(var(--hud, 96px) + 10px);transform:translate(-50%,-10px);padding:9px 16px;border-radius:14px;background:#fff;font-weight:900;box-shadow:0 6px 18px rgba(0,0,0,.2);opacity:0;transition:opacity .25s,transform .25s;pointer-events:none;white-space:nowrap}
   #toast.on{opacity:1;transform:translate(-50%,0)}
   .screen{position:fixed;inset:0;display:none;align-items:center;justify-content:center;padding:16px;background:rgba(30,50,15,.35);backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px);z-index:5}
   .screen.on{display:flex}
@@ -64,6 +64,7 @@
   .news b{display:block;font-size:15px;font-weight:900} .news span{font-size:12.5px;font-weight:700;color:#6a5240}
   @media (max-height:460px){ .card{padding:12px 16px;max-width:560px} .card h2{font-size:19px} .card .big{margin:4px 0 2px;font-size:26px} .card .big::before{width:24px;height:24px} .card p{margin-top:2px;font-size:12.5px} .news{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:4px;margin-top:6px} .news div{padding:4px 10px} .news b{font-size:13px} .news span{font-size:11px} .btn{margin-top:8px;padding:8px;font-size:16px} }
   .card.wide{max-width:520px;max-height:100%;overflow-y:auto}
+  #book .card{display:flex;flex-direction:column;overflow:hidden} #bookBody{flex:1 1 auto;min-height:0;overflow-y:auto;touch-action:pan-y} #book .btn,#tabs{flex:none}
   #fits{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:12px}
   .fit{padding:4px 4px 7px;border-radius:14px;background:#fff;border:2px solid #eadfc8;text-align:center;line-height:1.15}
   .fit img{display:block;width:100%;max-width:96px;height:auto;margin:0 auto} .fit b{display:block;font-size:13px;font-weight:900} .fit span{font-size:11px;font-weight:800;color:#a86400}
@@ -75,6 +76,29 @@
   #rush{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translate(-50%,90px);opacity:0;transition:transform .35s cubic-bezier(.2,1.4,.4,1),opacity .2s;padding:8px 16px 10px;border-radius:16px;background:#e8453a;border:2px solid #fff;color:#fff;font-weight:900;font-size:16px;pointer-events:none;text-align:center;white-space:nowrap;box-shadow:0 6px 18px rgba(0,0,0,.25)}
   #rush.on{transform:translate(-50%,0);opacity:1} #rush div{height:7px;margin-top:5px;border-radius:4px;background:rgba(0,0,0,.25);overflow:hidden} #rush i{display:block;height:100%;background:#ffe066;border-radius:4px}
   .float.big{font-size:27px} .float.heart{color:#ff5a7a;font-size:26px}
+  #quest{pointer-events:auto;display:flex;align-items:center;gap:6px;width:100%;margin-top:6px;padding-top:5px;border-top:1.5px dashed #e6d6bb;font-size:12.5px;font-weight:800;text-align:left}
+  #quest em{font-style:normal;padding:1px 7px;border-radius:8px;background:#4fa055;color:#fff;font-size:11.5px;white-space:nowrap} #quest b{font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #quest span{margin-left:auto;color:#4c7a2c;font-weight:900;white-space:nowrap}
+  .pad i.plain{font-size:12px;color:#6a5240} .pad i.plain::before{display:none}
+  #tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px} #tabs button{padding:9px 4px;border-radius:12px;background:#efe3cc;font-weight:900;font-size:15px;color:#6a5240} #tabs .on{background:#4fa055;color:#fff}
+  #bookBody{margin-top:10px;text-align:left} #bookBody h3{margin:12px 0 5px;font-size:14px;font-weight:900} #bookBody p{margin:0 0 8px;text-align:center}
+  .card .bar{height:8px;border-radius:4px;background:#efe3cc;overflow:hidden} .card .bar i{display:block;height:100%;background:linear-gradient(90deg,#7fcf5a,#4fa055);border-radius:4px}
+  .lvl b{font-size:19px;font-weight:900} .lvl span{float:right;margin-top:5px;font-size:12.5px;font-weight:800;color:#6a5240} .lvl .bar{margin-top:5px}
+  .goalrow{margin-top:8px;padding:8px 11px 10px;border-radius:13px;background:#fff;border:2px solid #eadfc8} .goalrow b{font-size:14.5px;font-weight:900} .goalrow span{float:right;font-size:13px;font-weight:900;color:#4c7a2c} .goalrow .bar{margin-top:6px}
+  .goalrow{position:relative} .goalrow .swap{position:absolute;right:9px;bottom:14px;padding:3px 9px;border-radius:9px;background:#efe3cc;font-size:12px;font-weight:900;color:#6a5240} .goalrow:has(.swap) .bar{margin-right:58px} #bookBody .tiny{margin:7px 0 0;font-size:12px}
+  .perkrow{display:flex;flex-wrap:wrap;gap:5px;margin-top:10px} .perkrow div{display:flex;align-items:center;gap:4px;padding:3px 8px 3px 4px;border-radius:10px;background:#fff6d6;font-size:12px;font-weight:800} .perkrow svg{width:18px;height:18px}
+  .recs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px} .recs div{padding:8px 4px;border-radius:13px;background:#fff6d6;border:2px solid #ffc327;text-align:center} .recs b{display:block;font-size:18px;font-weight:900} .recs span{font-size:11.5px;font-weight:800;color:#6a5240}
+  .grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:6px} .grid4 div{padding:6px 3px;border-radius:12px;background:#fff;border:2px solid #eadfc8;text-align:center;line-height:1.15} .grid4 svg{display:block;width:80%;max-width:58px;height:34px;margin:0 auto 2px} .grid4 b{display:block;font-size:11.5px;font-weight:900} .grid4 span{font-size:11px;font-weight:800;color:#a86400} .grid4 .no{background:#f3ead8;opacity:.75} .hens{grid-template-columns:repeat(7,1fr)} .hens svg{height:28px} .hens b{font-size:10px}
+  .shop{display:grid;grid-template-columns:1fr 1fr;gap:7px} .shop button{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:11px 12px;border-radius:13px;background:#fff;border:2px solid #ffc327;font-weight:900;font-size:14px;text-align:left} .shop span{font-size:13.5px;color:#4c7a2c;white-space:nowrap} .shop .cost{color:#a86400} .shop .cost::before{content:'';display:inline-block;width:11px;height:11px;margin-right:4px;border-radius:50%;background:#ffc327;box-shadow:inset 0 0 0 1.500px #b07400;vertical-align:-1px} .shop .own{background:#e9f6dc;border-color:#a9d58a;cursor:default} .shop .poor{border-color:#eadfc8;opacity:.62;cursor:default}
+  #perks{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-top:14px} .perk{display:flex;flex-direction:column;align-items:center;gap:4px;padding:14px 8px 10px;border-radius:16px;background:#fff;border:2.500px solid #ffc327;box-shadow:0 4px 0 #e0b04a} .perk:active{transform:translateY(3px);box-shadow:none} .perk svg{width:46px;height:46px} .perk b{font-size:15.5px;font-weight:900} .perk span{font-size:12.5px;font-weight:700;color:#6a5240;line-height:1.25} .perk i{margin-top:auto;font-style:normal;font-size:11.5px;font-weight:900;color:#4c7a2c}
+  @media (max-width:430px){ #perks{grid-template-columns:1fr} .perk{display:grid;grid-template-columns:46px 1fr auto;text-align:left;padding:10px 12px;column-gap:10px} .perk svg{grid-row:span 2;width:42px;height:42px} .perk b{align-self:end} .perk span{grid-column:2;grid-row:2;align-self:start} .perk i{grid-column:3;grid-row:1/3;align-self:center;margin:0} .hens{grid-template-columns:repeat(4,1fr)} }
+  .score{margin:8px 0 2px;font-size:52px;font-weight:900;line-height:1} .card p.win{color:#c0392b;font-size:17px;font-weight:900}
+  #dsMedals{display:flex;justify-content:center;gap:14px;margin-top:12px} #dsMedals div{opacity:.28;filter:grayscale(1)} #dsMedals .got{opacity:1;filter:none} #dsMedals svg{display:block;width:44px;height:52px} #dsMedals span{font-weight:900;font-size:13px}
+  .btn.quiet{margin-top:10px;padding:10px;font-size:16px;background:#efe3cc;box-shadow:0 4px 0 #cdbb98}
+  #dash{position:fixed;left:50%;top:calc(var(--hud, 110px) + 8px);transform:translateX(-50%);display:none;align-items:center;gap:14px;padding:6px 18px 11px;border-radius:18px;background:rgba(40,25,5,.78);color:#fff;font-weight:900;pointer-events:none;overflow:hidden} #dash.on{display:flex} #dash b{font-size:34px;min-width:44px;text-align:center;color:#ffe066} #dash.low b{color:#ff7a66} #dash span{font-size:28px} #dash em{margin-left:8px;font-style:normal;font-size:22px;color:#7fe08a} #dash u{position:absolute;left:0;bottom:0;height:5px;background:#7fe08a}
+  #reel{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom));transform:translateX(-50%);display:none;width:min(320px,86vw);padding:9px 14px 14px;border-radius:18px;background:rgba(40,25,5,.8);color:#fff;font-weight:900;font-size:15px;text-align:center;pointer-events:none} #reel.on{display:block} #reel div{position:relative;height:22px;margin-top:8px;border-radius:11px;background:#6b4a3a;overflow:hidden} #reel i{position:absolute;top:0;bottom:0} #reel .ok{background:#5cb04a} #reel .best{background:#d8ff8a} #reel .pin{width:6px;margin-left:-3px;background:#fff;border-radius:3px}
+  .float.small{font-size:16px}
+  @media (max-width:360px){ .round{width:37px!important;height:37px!important} #hud{gap:5px!important} #coinbox{padding:5px 10px 5px 6px!important} }
+  @media (max-height:460px){ #reel{bottom:24px} .score{font-size:32px;margin:2px 0} #dsMedals{margin-top:4px} #dsMedals svg{width:28px;height:34px} .btn.quiet{margin-top:6px;padding:6px;font-size:14px} .grid4{grid-template-columns:repeat(8,1fr)} .hens{grid-template-columns:repeat(7,1fr)} .grid4 svg{height:26px} .shop{grid-template-columns:repeat(4,1fr)} .shop button{padding:7px 8px;font-size:12.5px;flex-direction:column;align-items:flex-start;gap:1px} #tabs button{padding:5px;font-size:13px} #bookBody{margin-top:6px} #bookBody h3{margin:5px 0 3px;font-size:12px} .recs div{padding:3px} .recs b{font-size:15px} .goalrow{margin-top:4px;padding:4px 10px 6px} .goalrow .bar{margin-top:3px} .perkrow{margin-top:5px} .perk{padding:7px 8px} .perk svg{width:32px;height:32px} #perks{margin-top:7px} .card.wide{max-width:720px} }
   .btn{display:block;width:100%;margin-top:14px;padding:13px;border-radius:16px;font-size:19px;font-weight:900;color:#3a2200;background:linear-gradient(180deg,#ffe066,#ffc327);box-shadow:0 5px 0 #c98a00}
   .btn:active{transform:translateY(3px);box-shadow:0 2px 0 #c98a00}
   #ad{position:fixed;inset:0;z-index:20;display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:#111;color:#fff;font-weight:900}
@@ -88,7 +112,8 @@
 <div id="alert" style="display:none"></div>
 <div id="hud">
   <div id="coinbox"><span id="coins">0</span></div>
-  <div id="goal"><div class="t">Next: <b></b><span class="gc"></span></div><div class="bar"><i></i></div></div>
+  <div id="goal"><div class="t">Next: <b></b><span class="gc"></span></div><div class="bar"><i></i></div><button id="quest"><em></em><b></b><span></span></button></div>
+  <button id="bookBtn" class="round" aria-label="Farm book"><svg viewBox="0 0 24 24"><path d="M7 3h10v6a5 5 0 0 1-10 0z" fill="#ffc327" stroke="#3a1f0c" stroke-width="1.800"/><path d="M7 5H3.500c0 4 1.500 5.500 4 5.500M17 5h3.500c0 4-1.500 5.500-4 5.500M12 14v4M8 20.500h8" fill="none" stroke="#3a1f0c" stroke-width="1.800" stroke-linecap="round"/></svg></button>
   <button id="fitBtn" class="round" aria-label="Wardrobe"><svg viewBox="0 0 24 24"><path d="M8.5 4L4 6.5 5.5 11 8 10v10h8V10l2.500 1L20 6.500 15.500 4a3.500 3.500 0 0 1-7 0z" fill="#e8453a" stroke="#3a1f0c" stroke-width="1.800" stroke-linejoin="round"/></svg></button>
   <button id="calBtn" class="round" aria-label="Tomorrow"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5" fill="none" stroke="#3a1f0c" stroke-width="2"/><path d="M3.5 10h17M8 3v4M16 3v4" stroke="#3a1f0c" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="15" r="2.4" fill="#f5a10f"/></svg></button>
   <button id="mute" class="round" aria-label="Sound"><svg viewBox="0 0 24 24"><path d="M3.5 9h3.8L12 5v14l-4.7-4H3.5z" fill="#3a1f0c"/><path class="w" d="M15.5 9a4 4 0 0 1 0 6M17.8 6.6a7.5 7.5 0 0 1 0 10.8" fill="none" stroke="#3a1f0c" stroke-width="2" stroke-linecap="round"/><path class="x" d="M15.5 9.5l5 5M20.5 9.5l-5 5" stroke="#3a1f0c" stroke-width="2.2" stroke-linecap="round"/></svg></button>
@@ -116,6 +141,16 @@
   <button class="btn" id="fitOk">Done</button>
 </div></div>
 <div id="rush"><b>Market rush! Double prices</b><div><i></i></div></div>
+<div id="book" class="screen"><div class="card wide">
+  <div id="tabs"><button data-tab="goals">Goals</button><button data-tab="album">Album</button><button data-tab="garden">Garden</button></div>
+  <div id="bookBody"></div>
+  <button class="btn" id="bookOk">Done</button>
+</div></div>
+<div id="level" class="screen"><div class="card wide"><h2 id="lvN"></h2><p>Pick a perk. It is yours for good.</p><div id="perks"></div></div></div>
+<div id="dash"><b id="dsT"></b><div><span id="dsS">0</span><em id="dsX"></em></div><u></u></div>
+<div id="dashEnd" class="screen"><div class="card"><h2>Egg Dash</h2><div class="score" id="dsScore"></div><p id="dsBest"></p><div id="dsMedals"></div><p id="dsNote"></p><button class="btn" id="dsAgain">Go again</button><button class="btn quiet" id="dsOk">Back to the farm</button></div></div>
+<div id="reel"><b>Tap or press Space in the green!</b><div><i class="ok"></i><i class="best"></i><i class="pin"></i></div></div>
+<div id="pumpkin" class="screen"><div class="card"><h2>Giant pumpkin</h2><div class="score" id="phKg"></div><p id="phNote"></p><button class="btn" id="phYes"></button><button class="btn quiet" id="phNo">Let it grow</button></div></div>
 <div id="nogl" class="screen"><div class="card"><h2>3D isn't available</h2><p>This browser can't show the farm. Try Chrome or Edge, or turn on hardware acceleration.</p></div></div>
 <div id="ad"><div>AD</div><div class="n" id="adN">3</div></div>
 <script>
