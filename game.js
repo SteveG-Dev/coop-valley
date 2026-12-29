@@ -2,6 +2,7 @@
 // the next coop, helper or building by standing on its pad. Helpers take over the chores you've mastered,
 // and the farm keeps earning a little while you're away.
 import * as THREE from './three.module.min.js';
+import { person, animate, swayStack, OUTFITS } from './people.js';
 
 const Portal = window.Portal;
 const $ = id => document.getElementById(id);
@@ -27,12 +28,13 @@ const PADS = [
   { id: 'coop2',   name: 'Coop',           sub: 'More eggs',            cost: 25,   at: [-6, -11],  req: ['basket1'] },
   { id: 'feed1',   name: 'Better feed',    sub: 'Hens lay faster',      cost: 45,   at: [-1.5, -6], req: ['coop2'] },
   { id: 'helper1', name: 'Farmhand',       sub: 'Sells your eggs',      cost: 70,   at: [3, 9],     req: ['coop2'] },
+  { id: 'dog',     name: 'Farm dog',       sub: 'Digs up coins, scares foxes', cost: 90, at: [1.5, -10], req: ['helper1'] },
   { id: 'coop3',   name: 'Coop',           sub: 'More eggs',            cost: 110,  at: [-15, -2],  req: ['feed1', 'helper1'] },
   { id: 'boots1',  name: 'Running boots',  sub: 'Walk faster',          cost: 150,  at: [3, -5],    req: ['helper1'] },
   { id: 'gate2',   name: 'Wheat field',    sub: 'Opens the east field', cost: 240,  at: [12, -2],   req: ['coop3'] },
   { id: 'bakery',  name: 'Bakery',         sub: 'Eggs + wheat = cake',  cost: 300,  at: [20, -10.6],    req: ['gate2'] },
-  { id: 'helper2', name: 'Baker\'s helper', sub: 'Brings wheat and eggs', cost: 480, at: [13, 12],   req: ['bakery'] },
-  { id: 'basket2', name: 'Big basket',     sub: 'Carry 16',             cost: 560,  at: [7, -5],    req: ['bakery'] },
+  { id: 'helper2', name: 'Baker\'s helper', sub: 'Brings wheat and eggs', cost: 340, at: [13, 12],   req: ['bakery'] },
+  { id: 'basket2', name: 'Big basket',     sub: 'Carry 16',             cost: 450,  at: [7, -5],    req: ['bakery'] },
   { id: 'coop4',   name: 'Coop',           sub: 'More eggs',            cost: 700,  at: [-15, -11], req: ['helper2'] },
   { id: 'helper3', name: 'Cake seller',    sub: 'Sells your cakes',     cost: 900,  at: [11, 7],    req: ['helper2', 'basket2'] },
   { id: 'feed2',   name: 'Best feed',      sub: 'Hens lay faster',      cost: 1200, at: [-10.5, 4], req: ['coop4'] },
@@ -76,6 +78,9 @@ function repair(){
   save.last = /^\d{4}-\d\d-\d\d$/.test(save.last) ? save.last : save.seen ? dayKey(new Date(save.seen)) : dayKey();
   save.day = Number.isInteger(save.day) && save.day > 0 ? save.day : 1;
   save.market = Math.min(60, Math.floor(n(save.market)));
+  for (const k of ['caught', 'foxes', 'cakes']) save[k] = Math.floor(n(save[k]));
+  save.fits = Array.isArray(save.fits) ? save.fits.filter(id => typeof id === 'string') : [];
+  if (!OUTFITS.some(o => o.id === save.outfit && fitOpen(o))) save.outfit = OUTFITS[0].id;
   save.egg = save.egg === true; save.hatched = Math.min(BREEDS.length, Math.floor(n(save.hatched))); save.frac = n(save.frac) < 1 ? n(save.frac) : 0;
   if (!save.orders || typeof save.orders !== 'object' || save.orders.day !== dayKey()) save.orders = { day: dayKey(), done: 0, got: 0, cur: null };
   if (save.orders.cur && !(ITEMS[save.orders.cur.kind] && save.orders.cur.n > 0)) save.orders.cur = null;
@@ -84,6 +89,9 @@ function repair(){
 }
 function persist(){ if (!saveLoaded) return; save.seen = Date.now(); Portal.writeSave(SAVE_KEY, JSON.stringify(save)); }
 const built = id => save.built.includes(id);
+// outfits are earned by playing: need = [what is counted, how many, how it is worded]
+const fitCount = o => o.need ? Math.min(o.need[1], save[o.need[0]] || 0) : 1;
+const fitOpen = o => !o.need || fitCount(o) >= o.need[1];
 
 /* ================= Renderer, scene, light ================= */
 const canvas = $('gl');
@@ -118,6 +126,17 @@ function part(g, geo, color, x, y, z, sx, sy, sz, rx = 0, ry = 0, rz = 0, opt = 
   const m = new THREE.Mesh(geo, opt.mat || mat(color, opt.rough ?? .8)); m.position.set(x, y, z); m.scale.set(sx, sy, sz); m.rotation.set(rx, ry, rz);
   m.castShadow = opt.cast !== false; m.receiveShadow = true; g.add(m); return m;
 }
+// melts a model's fixed parts into one mesh with the colours baked in: one draw instead of dozens
+const bakedMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .78, flatShading: true });
+function bakeGeo(parts){
+  const P = [], C = [];
+  for (const m of parts){ m.updateMatrix(); const q = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone(); q.applyMatrix4(m.matrix); const a = q.attributes.position.array, c = m.material.color; for (let i = 0; i < a.length; i++) P.push(a[i]); for (let i = 0; i < a.length / 3; i++) C.push(c.r, c.g, c.b); q.dispose(); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.computeVertexNormals(); return g;
+}
+function bake(g, keep = []){
+  const parts = g.children.filter(m => m.isMesh && !m.isInstancedMesh && !m.material.map && !m.material.transparent && !m.children.length && !keep.includes(m)); if (parts.length < 2) return parts[0];
+  const out = new THREE.Mesh(bakeGeo(parts), bakedMat); out.castShadow = out.receiveShadow = true; for (const m of parts) g.remove(m); g.add(out); return out;
+}
 function group(x = 0, z = 0){ const g = new THREE.Group(); g.position.set(x, 0, z); scene.add(g); return g; }
 
 // a chicken (about 0.5 m long); walk(t) animates it
@@ -130,32 +149,14 @@ function chicken(color = 0xfbf7ee, wing = 0xeee2cc){
   for (const z of [-1, 1]) part(g, GEO.ico, 0x1b120a, 6.6 * s, 12 * s + .1, z * 2.9 * s, .9 * s, .9 * s, .9 * s, 0, 0, 0, { cast: false });
   part(g, GEO.cone5, wing, -7 * s, 9 * s + .1, 0, 3.4 * s, 7 * s, 3 * s, 0, 0, .9);
   const legs = [-1, 1].map(z => part(g, GEO.cyl6, 0xf5a10f, 0, .06, z * 1.8 * s, .035, .12, .035));
-  g.userData.walk = t => { legs[0].rotation.z = Math.sin(t * 14) * .6; legs[1].rotation.z = -Math.sin(t * 14) * .6; g.children[0].position.y = 6 * s + .1 + Math.abs(Math.sin(t * 14)) * .03; };
+  const body = bake(g, legs);
+  g.userData.walk = t => { legs[0].rotation.z = Math.sin(t * 14) * .6; legs[1].rotation.z = -Math.sin(t * 14) * .6; body.position.y = Math.abs(Math.sin(t * 14)) * .03; };
   return g;
 }
-// a person; shirt and hat colours tell the player from the helpers
-function person(shirt, pants, hat){
-  const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
-  const legs = [-1, 1].map(s => { const l = new THREE.Group(); l.position.set(0, .55, s * .13); part(l, GEO.box, pants, 0, -.27, 0, .17, .55, .17); body.add(l); return l; });
-  part(body, GEO.box, shirt, 0, .85, 0, .34, .55, .5);
-  part(body, GEO.box, pants, .01, .7, 0, .36, .22, .52);
-  const arms = [-1, 1].map(s => { const a = new THREE.Group(); a.position.set(0, 1.08, s * .32); part(a, GEO.box, shirt, 0, -.22, 0, .14, .48, .14); part(a, GEO.sph, 0xf0c39a, 0, -.48, 0, .08, .08, .08); body.add(a); return a; });
-  part(body, GEO.sph, 0xf0c39a, 0, 1.36, 0, .22, .24, .22);
-  part(body, GEO.cyl, hat, 0, 1.53, 0, .38, .04, .38);
-  part(body, GEO.cyl, hat, 0, 1.62, 0, .2, .2, .2);
-  part(body, GEO.box, 0x1b120a, .2, 1.4, -.08, .02, .04, .04, 0, 0, 0, { cast: false }); part(body, GEO.box, 0x1b120a, .2, 1.4, .08, .02, .04, .04, 0, 0, 0, { cast: false });
-  const stack = new THREE.Group(); stack.position.set(-.34, .72, 0); body.add(stack);
-  g.userData = { body, legs, arms, stack };
-  scene.add(g); return g;
-}
-function animatePerson(p, moving, t, carrying){
-  const u = p.userData, sw = moving ? Math.sin(t * 11) * .7 : 0;
-  u.legs[0].rotation.z = sw; u.legs[1].rotation.z = -sw;
-  u.arms.forEach((a, i) => { a.rotation.z = carrying ? -1.0 : (i ? -sw : sw) * .8; a.rotation.x = carrying ? (i ? -.25 : .25) : 0; });
-  u.body.position.y = moving ? Math.abs(Math.sin(t * 11)) * .06 : 0;
-}
 // items: one mesh per kind, cloned into stacks and trays
-function itemMesh(kind){
+const itemGeos = {};
+function itemGeo(kind){
+  if (itemGeos[kind]) return itemGeos[kind];
   const g = new THREE.Group();
   if (kind === 'coin') part(g, GEO.cyl, 0xffc62e, 0, 0, 0, .16, .05, .16, Math.PI / 2, 0, 0, { rough: .3 });
   else if (kind === 'egg') part(g, GEO.sph, ITEMS.egg.color, 0, .1, 0, .09, .115, .09, 0, 0, 0, { rough: .45 });
@@ -164,8 +165,9 @@ function itemMesh(kind){
   else if (kind === 'juice'){ part(g, GEO.cyl, ITEMS.juice.color, 0, .12, 0, .1, .22, .1, 0, 0, 0, { rough: .25 }); part(g, GEO.cyl, 0xffffff, 0, .24, 0, .06, .04, .06); }
   else if (kind === 'milk'){ part(g, GEO.cyl, 0xffffff, 0, .11, 0, .09, .22, .09, 0, 0, 0, { rough: .3 }); part(g, GEO.cyl, 0x3a7bd5, 0, .24, 0, .055, .05, .055); }
   else { part(g, GEO.cyl, 0xfff3e2, 0, .07, 0, .15, .1, .15); part(g, GEO.cyl, ITEMS.cake.color, 0, .135, 0, .155, .035, .155); part(g, GEO.sph, 0xe8382c, 0, .17, 0, .035, .035, .035); }
-  return g;
+  return itemGeos[kind] = bakeGeo(g.children);
 }
+function itemMesh(kind){ const m = new THREE.Mesh(itemGeo(kind), bakedMat); m.castShadow = true; return m; }
 const ITEM_H = { egg: .2, wheat: .15, cake: .19, coin: .05, apple: .2, juice: .25, milk: .25 };
 
 /* ================= The farm: ground, paths, fences, trees ================= */
@@ -189,11 +191,11 @@ let W_FENCE = null;          // the east fence comes down when the field is boug
   for (let i = 0; i < 90; i++){ const a = rnd() * TAU, d = 34 + rnd() * 18; const x = Math.cos(a) * d * 1.2 + 6, z = Math.sin(a) * d * .85 - 2; treeAt(x, z, .9 + rnd() * .8); }
   trunk.count = crown.count = n; scene.add(trunk, crown);
   // the fence around the east field, with a gate that opens when the field is bought
-  const fence = group(); W_FENCE = fence; for (let z = -12; z <= 13; z += 1.2){ part(fence, GEO.box, 0xa8743f, 12, .45, z, .1, .9, .1); part(fence, GEO.box, 0xc58c4e, 12, .6, z + .6, .06, .1, 1.2); }
+  const fence = group(); W_FENCE = fence; for (let z = -12; z <= 13; z += 1.2){ part(fence, GEO.box, 0xa8743f, 12, .45, z, .1, .9, .1); part(fence, GEO.box, 0xc58c4e, 12, .6, z + .6, .06, .1, 1.2); } bake(fence);
 }
 
 /* ================= World objects ================= */
-const W = { coops: [], helpers: [], fly: [], loose: null, field: [], bakery: null, stall: null, pads: new Map() };
+const W = { folk: [], coops: [], helpers: [], fly: [], loose: null, field: [], bakery: null, stall: null, pads: new Map() };
 function coopBuild(id){
   const [x, z] = COOPS[id], g = group(x, z);
   // little red house, a fenced run, and the egg tray at the front
@@ -204,7 +206,7 @@ function coopBuild(id){
   part(g, GEO.box, 0xe9dcc2, 1.5, .55, -1.4, 2.6, .05, .05); part(g, GEO.box, 0xe9dcc2, 1.5, .55, 1.4, 2.6, .05, .05); part(g, GEO.box, 0xe9dcc2, 2.8, .55, 0, .05, .05, 2.8);
   const tray = new THREE.Group(); tray.position.set(1.2, 0, 2.5); g.add(tray);
   part(tray, GEO.box, 0x9a6232, 0, .12, 0, 1.6, .24, 1);
-  const eggs = new THREE.Group(); eggs.position.y = .24; tray.add(eggs);
+  bake(g); const eggs = new THREE.Group(); eggs.position.y = .24; tray.add(eggs);
   const hens = [];
   const c = { id, x, z, g, eggs, hens, pile: Math.min(COOP_MAX, save.piles[id] || 0), t: 0, tray: [x + 1.2, z + 2.5], shown: -1 };
   W.coops.push(c); setHens(c); return c;
@@ -215,18 +217,22 @@ function setHens(c){
 }
 function layRate(){ return 1 / LAY_EVERY * (1 + (built('feed1') ? .3 : 0) + (built('feed2') ? .4 : 0)); }
 function showPile(group, n, kind, cols = 4, max = 20){
-  const want = Math.min(n, max); if (group.userData.n === want && group.userData.kind === kind) return;
-  group.userData.n = want; group.userData.kind = kind;
-  while (group.children.length > want) group.remove(group.children[group.children.length - 1]);
-  while (group.children.length < want){ const k = group.children.length, m = itemMesh(kind); const col = k % cols, row = Math.floor(k / cols) % 3, lay = Math.floor(k / (cols * 3));
-    m.position.set((col - (cols - 1) / 2) * .3, lay * ITEM_H[kind], (row - 1) * .28); group.add(m); }
+  const want = Math.max(0, Math.min(n, max)), u = group.userData, pile = u.piles || (u.piles = {}); if (u.n === want && u.kind === kind) return;
+  if (u.kind && u.kind !== kind && pile[u.kind]) pile[u.kind].visible = false; u.n = want; u.kind = kind;
+  let I = pile[kind];
+  if (!I){
+    I = pile[kind] = new THREE.InstancedMesh(itemGeo(kind), bakedMat, max); const m = new THREE.Matrix4(); I.castShadow = true;
+    for (let k = 0; k < max; k++){ const col = k % cols, row = Math.floor(k / cols) % 3, lay = Math.floor(k / (cols * 3)); I.setMatrixAt(k, m.makeTranslation((col - (cols - 1) / 2) * .3, lay * ITEM_H[kind], (row - 1) * .28)); }
+    I.computeBoundingSphere(); group.add(I);
+  }
+  I.count = want; I.visible = want > 0;
 }
 function stallBuild(){
   const [x, z] = STALL, g = group(x, z);
   part(g, GEO.box, 0x9a6232, 0, .5, -.6, 2.8, 1, 1); for (const s of [-1, 1]) part(g, GEO.box, 0x7a4a22, s * 1.3, 1.2, -.9, .12, 2.4, .12);
   for (let k = 0; k < 6; k++) part(g, GEO.box, k % 2 ? 0xffffff : 0xe0352b, -1.25 + k * .5, 2.4, -.5, .5, .08, 1.5, -.25, 0, 0);
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.2, .5), new THREE.MeshBasicMaterial({ map: textTex('MARKET', 512, 116), transparent: true })); sign.position.set(0, 1.55, -.05); g.add(sign);
-  const basket = new THREE.Group(); basket.position.set(0, 1, -.6); g.add(basket);
+  bake(g); const basket = new THREE.Group(); basket.position.set(0, 1, -.6); g.add(basket);
   W.stall = { x, z, g, basket, zone: [x, z + 1.4] };
 }
 function bakeryBuild(){
@@ -238,7 +244,7 @@ function bakeryBuild(){
   part(g, GEO.box, 0x9a6232, -2.6, .2, 1.4, 1.3, .4, 1); inEgg.position.set(-2.6, .4, 1.4); g.add(inEgg);
   part(g, GEO.box, 0x9a6232, -2.6, .2, -.6, 1.3, .4, 1); inWheat.position.set(-2.6, .4, -.6); g.add(inWheat);
   part(g, GEO.box, 0x9a6232, 2.7, .2, 1.4, 1.3, .4, 1); out.position.set(2.7, .4, 1.4); g.add(out);
-  W.bakery = { x, z, g, inEgg, inWheat, out, eggs: save.piles.bEgg || 0, wheat: save.piles.bWheat || 0, cakes: save.piles.cakes || 0, t: 0,
+  bake(g); W.bakery = { x, z, g, inEgg, inWheat, out, eggs: save.piles.bEgg || 0, wheat: save.piles.bWheat || 0, cakes: save.piles.cakes || 0, t: 0,
     dropZone: [x - 2.6, z + .4], cakeZone: [x + 2.7, z + 1.4] };
 }
 function fieldBuild(F){
@@ -247,6 +253,7 @@ function fieldBuild(F){
     const soil = new THREE.Mesh(GEO.box, mat(0x8a5a2e, 1)); soil.scale.set(1.9, .12, 1.9); soil.position.y = .06; soil.receiveShadow = true; g.add(soil);
     const stalks = new THREE.Group(); g.add(stalks);
     for (let k = 0; k < 9; k++){ const s = new THREE.Mesh(GEO.cone5, mat(0xe9b949)); s.castShadow = true; s.position.set((k % 3 - 1) * .55 + (Math.random() - .5) * .2, .45, (Math.floor(k / 3) - 1) * .55 + (Math.random() - .5) * .2); s.scale.set(.14, .8, .14); stalks.add(s); }
+    { const all = new THREE.Mesh(bakeGeo(stalks.children), mat(0xe9b949)); all.castShadow = true; while (stalks.children.length) stalks.remove(stalks.children[0]); stalks.add(all); }
     W.field.push({ x, z, g, stalks, grow: 1 });
   }
 }
@@ -266,7 +273,7 @@ function pressBuild(){
   const inA = new THREE.Group(), out = new THREE.Group();
   part(g, GEO.box, 0x9a6232, -1.7, .2, .2, 1.2, .4, 1); inA.position.set(-1.7, .4, .2); g.add(inA);
   part(g, GEO.box, 0x9a6232, 1.7, .2, .2, 1.2, .4, 1); out.position.set(1.7, .4, .2); g.add(out);
-  W.press = { x, z, g, inA, out, screw, apples: Math.min(PRESS_MAX, +save.piles.pApple || 0), juice: Math.min(JUICE_MAX, +save.piles.juice || 0), t: 0, dropZone: [x - 1.7, z + .2], outZone: [x + 1.7, z + .2] };
+  bake(g, [screw]); W.press = { x, z, g, inA, out, screw, apples: Math.min(PRESS_MAX, +save.piles.pApple || 0), juice: Math.min(JUICE_MAX, +save.piles.juice || 0), t: 0, dropZone: [x - 1.7, z + .2], outZone: [x + 1.7, z + .2] };
 }
 function cow(brown){
   const g = new THREE.Group(), c = brown ? 0xa8693c : 0xfaf6ee, spot = brown ? 0xfaf6ee : 0x3a3230;
@@ -274,6 +281,7 @@ function cow(brown){
   part(g, GEO.box, c, .72, 1, 0, .4, .38, .36); part(g, GEO.box, 0xf0b6b0, .94, .92, 0, .1, .2, .32);
   for (const k of [-1, 1]){ part(g, GEO.box, 0x1b120a, .86, 1.08, k * .185, .05, .06, .02, 0, 0, 0, { cast: false }); part(g, GEO.cone5, 0xe9dcc2, .68, 1.24, k * .14, .04, .14, .04); }
   const legs = [[.4, .18], [.4, -.18], [-.4, .18], [-.4, -.18]].map(([x, z]) => part(g, GEO.box, c, x, .22, z, .14, .45, .14));
+  bake(g, legs);
   g.userData.walk = t => legs.forEach((l, i) => { l.rotation.z = Math.sin(t * 6 + (i % 3 ? 3 : 0)) * .35; });
   return g;
 }
@@ -285,7 +293,7 @@ function barnBuild(){
   part(g, GEO.box, 0xe9dcc2, 3.2, .55, -1.8, 4.8, .05, .05); part(g, GEO.box, 0xe9dcc2, 5.6, .55, -.3, .05, .05, 3);
   const tray = new THREE.Group(); tray.position.set(1.4, 0, 2.2); g.add(tray); part(tray, GEO.box, 0x9a6232, 0, .12, 0, 1.6, .24, 1);
   const out = new THREE.Group(); out.position.y = .24; tray.add(out);
-  W.barn = { x, z, g, out, cows: [], pile: Math.min(MILK_MAX, +save.piles.milk || 0), t: 0, tray: [x + 1.4, z + 2.2] }; setCows();
+  bake(g); W.barn = { x, z, g, out, cows: [], pile: Math.min(MILK_MAX, +save.piles.milk || 0), t: 0, tray: [x + 1.4, z + 2.2] }; setCows();
 }
 function setCows(){
   const Bn = W.barn; if (!Bn) return;
@@ -312,7 +320,7 @@ function truckBuild(){
   part(g, GEO.box, 0x2f8fe0, 1.1, .75, 0, 1, .9, 1.3); part(g, GEO.box, 0x9cc8ec, 1.35, .97, 0, .56, .38, 1.32); part(g, GEO.box, 0xc8823f, -.5, .5, 0, 2.1, .14, 1.4);
   for (const k of [-1, 1]) part(g, GEO.box, 0x93541f, -.5, .75, k * .68, 2.1, .4, .06); part(g, GEO.box, 0x93541f, -1.52, .75, 0, .06, .4, 1.4);
   for (const [x, z] of [[1, .62], [1, -.62], [-1, .62], [-1, -.62]]) part(g, GEO.cyl, 0x262321, x, .28, z, .28, .2, .28, Math.PI / 2, 0, 0);
-  const bed = new THREE.Group(); bed.position.set(-.5, .57, 0); g.add(bed);
+  bake(g); const bed = new THREE.Group(); bed.position.set(-.5, .57, 0); g.add(bed);
   const label = document.createElement('div'); label.className = 'pad order'; label.innerHTML = '<b></b><span></span><i></i>'; $('labels').appendChild(label);
   W.truck = { g, bed, label, x: DOCK[0], mode: 'here', wait: 0, zone: [DOCK[0], DOCK[1] - 1.7] };
 }
@@ -334,7 +342,7 @@ function stepTruck(dt, me){
     if (tick.order <= 0 && near(me, K.zone, 1.8)){
       const i = player.carry.lastIndexOf(c.kind);
       if (i >= 0 && c.got < c.n){ player.carry.splice(i, 1); c.got++; tick.order = .07; Sound.pick(4); fly(c.kind, me, [K.x - .5, DOCK[1]]); }
-      if (c.got >= c.n){ addCoins(c.pay, K.x, DOCK[1] - 1); O.done++; O.got += c.pay; O.cur = null; showPile(K.bed, c.n, c.kind, 6, 24); K.mode = 'leaving'; Sound.build(); buzz([20, 40, 30]); floatText('ORDER DONE!', K.x, 2.6, DOCK[1] - 1, 'built'); persist(); }
+      if (c.got >= c.n){ addCoins(c.pay, K.x, DOCK[1] - 1); O.done++; O.got += c.pay; O.cur = null; showPile(K.bed, c.n, c.kind, 6, 24); K.mode = 'leaving'; Sound.build(); buzz([20, 40, 30]); floatText('ORDER DONE!', K.x, 2.6, DOCK[1] - 1, 'built'); cheer(); persist(); }
     }
   } else if (K.mode === 'leaving'){ K.v = Math.min(9, (K.v || 0) + dt * 5); K.x += K.v * dt; if (K.x > 34){ K.v = 0; if (O.done >= ORDERS_A_DAY){ K.mode = 'done'; K.x = 60; toast('All orders done. The truck is back tomorrow!'); } else { K.mode = 'away'; K.wait = 45; } } }
   else if (K.mode === 'away'){ K.wait -= dt; if (K.wait <= 0) K.mode = 'coming'; }
@@ -342,9 +350,10 @@ function stepTruck(dt, me){
 }
 
 function helperBuild(id){
-  const colors = { helper1: [0x3a7bd5, 0x37475a, 0xf2c94c], helper2: [0xe0882f, 0x37475a, 0xffffff], helper3: [0xd94c8c, 0x37475a, 0x7b3fe0], helper4: [0x4fa040, 0x5a4232, 0xe8382c], helper5: [0xffa53a, 0x5a4232, 0xffffff] }[id];
-  const p = person(...colors), home = { helper1: [3, 7], helper2: [14, 10], helper3: [11, 6], helper4: [-9, 12], helper5: [-2, 8] }[id];
-  p.position.set(home[0], 0, home[1]);
+  // each helper has their own look
+  const [skin, hair, style, shirt, pants, hat, band, scarf] = { helper1: [0xe8ad82, 0x7a4322, 'short', 0x3a8de0, 0x4a4f63, 'cap', 0x3a8de0, null], helper2: [0xf2c199, 0xc9622a, 'bun', 0xffffff, 0xe0882f, 'chef', 0xffffff, 0xe0882f], helper3: [0xb77a50, 0x2b1a14, 'braids', 0xf06a9c, 0x6b4a8c, 'straw', 0xf06a9c, 0xffffff], helper4: [0x8d5a3b, 0x1f1512, 'beard', 0x5cb04a, 0x5a4232, 'straw', 0xe8382c, null], helper5: [0xf2c199, 0xf0cf6a, 'long', 0xffa53a, 0x3f6fb5, 'cap', 0xffa53a, 0xffffff] }[id];
+  const p = person({ skin, hair, style, shirt, pants, hat, band, scarf }), home = { helper1: [3, 7], helper2: [14, 10], helper3: [11, 6], helper4: [-9, 12], helper5: [-2, 8] }[id];
+  scene.add(p); p.position.set(home[0], 0, home[1]);
   const h = { id, p, x: home[0], z: home[1], carry: [], cap: 6, state: 'idle', wait: 0, target: null, tick: 0, speed: 4.2, t: Math.random() * 9 };
   W.helpers.push(h); return h;
 }
@@ -385,8 +394,9 @@ function applyBuilt(id, fresh){
   if (id === 'meadow'){ barnBuild(); if (fresh) popIn(W.barn.g); }
   if (id === 'cows2') setCows();
   if (id === 'coop2') nestSync();
+  if (id === 'dog'){ dogBuild(); if (fresh){ Sound.bark(); first('dog', 'Your dog digs up coins and chases foxes'); } }
   if (id.startsWith('helper')){ const h = helperBuild(id); if (fresh) popIn(h.p); }
-  if (id === 'gate2'){ if (W_FENCE){ if (fresh) for (const m of W_FENCE.children) puff(12, m.position.z); scene.remove(W_FENCE); } fieldBuild(FIELD1); if (fresh) W.field.forEach(f => popIn(f.g)); }
+  if (id === 'gate2'){ if (W_FENCE){ if (fresh) for (let z = -12; z < 13; z++) puff(12, z); scene.remove(W_FENCE); } fieldBuild(FIELD1); if (fresh) W.field.forEach(f => popIn(f.g)); }
   if (id === 'field2'){ const n = W.field.length; fieldBuild(FIELD2); if (fresh) W.field.slice(n).forEach(f => popIn(f.g)); }
   if (id === 'bakery'){ bakeryBuild(); if (fresh) popIn(W.bakery.g); }
 }
@@ -394,7 +404,13 @@ const pops = [];
 function popIn(g){ g.scale.setScalar(.01); pops.push({ g, t: 0 }); for (let k = 0; k < 14; k++) puff(g.position.x + (Math.random() - .5) * 3, g.position.z + (Math.random() - .5) * 3); }
 
 /* ================= Player, input ================= */
-const player = { p: person(0xe0352b, 0x3b5b9a, 0xf2d06b), x: 0, z: 2, vx: 0, vz: 0, carry: [], face: 0, t: 0, moving: false };
+const player = { p: person(OUTFITS[0]), x: 0, z: 2, vx: 0, vz: 0, carry: [], face: -1.2, t: 0, moving: false };
+scene.add(player.p); player.p.userData.wave = 2.4;          // says hello
+// change clothes: a new model takes over the old one's pose
+function wear(id){
+  const o = OUTFITS.find(o => o.id === id) || OUTFITS[0], g = person(o); g.userData.rot = player.p.userData.rot; scene.remove(player.p); player.p.traverse(m => m.geometry && m.geometry.dispose()); player.p = g; scene.add(g); g.position.set(player.x, 0, player.z);
+}
+const cheer = () => { player.p.userData.hop = 1; };
 const cap = () => 6 + (built('basket1') ? 4 : 0) + (built('basket2') ? 6 : 0);
 const speed = () => 5.2 * (1 + (built('boots1') ? .2 : 0) + (built('boots2') ? .2 : 0));
 const input = { x: 0, z: 0, keys: {}, stick: null };
@@ -436,7 +452,10 @@ const Sound = (() => {
   return {
     init, setMuted(m){ if (out) out.gain.value = m ? 0 : .5; },
     pick(n){ if (ok()) tone(520 * Math.pow(2, Math.min(n, 16) / 24), 'triangle', .06, .07, 0, 1.3); },
-    coin(){ if (ok()){ tone(1318, 'sine', .07, .25); tone(1976, 'sine', .04, .18, .05); } },
+    coin(n = 0, vol = 1){ if (ok()){ const k = Math.pow(2, [0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23, 24][n] / 12); tone(1046 * k, 'sine', .07 * vol, .25); tone(1568 * k, 'sine', .035 * vol, .18, .05); } },
+    bark(){ if (ok()){ tone(420, 'square', .035, .08, 0, .6); tone(460, 'square', .035, .09, .16, .55); } },
+    yelp(){ if (ok()){ tone(900, 'sawtooth', .04, .16, 0, .45); } },
+    bell(){ if (ok()) [0, .18, .36].forEach(d => { tone(1760, 'sine', .07, .4, d); tone(2637, 'sine', .03, .3, d); }); },
     pay(){ if (ok()) tone(700 + Math.random() * 80, 'square', .02, .04); },
     build(){ if (ok()) [0, 4, 7, 12].forEach((s, i) => { tone(523 * Math.pow(2, s / 12), 'triangle', .09, .35, i * .08); tone(1046 * Math.pow(2, s / 12), 'sine', .04, .3, i * .08); }); },
     cluck(){ if (ok()){ tone(620, 'sawtooth', .04, .07, 0, 1.3); tone(560, 'sawtooth', .035, .07, .1, 1.2); } },
@@ -451,7 +470,7 @@ function fly(kind, from, to, onLand, h0 = 1.2){
 }
 const puffs = [];
 const puffGeo = new THREE.IcosahedronGeometry(1, 0), puffMat = new THREE.MeshLambertMaterial({ color: 0xf4ead8, transparent: true });
-function puff(x, z){ const m = new THREE.Mesh(puffGeo, puffMat); m.position.set(x, .3, z); scene.add(m); puffs.push({ m, life: .6 + Math.random() * .4, vx: (Math.random() - .5) * 2, vz: (Math.random() - .5) * 2 }); }
+function puff(x, z, size = .35){ const m = new THREE.Mesh(puffGeo, puffMat); m.position.set(x, size < .3 ? .08 : .3, z); scene.add(m); const k = size / .35; puffs.push({ m, size, life: .6 + Math.random() * .4, vx: (Math.random() - .5) * 2 * k, vz: (Math.random() - .5) * 2 * k }); }
 const floats = [];
 function floatText(text, x, y, z, cls = ''){
   const el = document.createElement('div'); el.className = 'float ' + cls; el.textContent = text; $('labels').appendChild(el);
@@ -475,12 +494,12 @@ function step(dt){
   // player movement (no running off the farm)
   readInput();
   const sp = speed();
-  player.vx = lerp(player.vx, input.x * sp, Math.min(1, dt * 14)); player.vz = lerp(player.vz, input.z * sp, Math.min(1, dt * 14));
+  const grip = 1 - Math.exp(-dt * (input.x || input.z ? 11 : 15)); player.vx = lerp(player.vx, input.x * sp, grip); player.vz = lerp(player.vz, input.z * sp, grip);
   player.x = clamp(player.x + player.vx * dt, -22, 31); player.z = clamp(player.z + player.vz * dt, -16, 15);
   for (const b of solids()){ const dx = player.x - b[0], dz = player.z - b[1]; if (Math.abs(dx) < b[2] && Math.abs(dz) < b[3]){ if (b[2] - Math.abs(dx) < b[3] - Math.abs(dz)){ player.x = b[0] + Math.sign(dx || 1) * b[2]; if (Math.abs(input.x) > .5 && Math.abs(input.z) < .45 && input.x * dx < 0) player.z += Math.sign(dz || 1) * sp * .6 * dt; }
     else { player.z = b[1] + Math.sign(dz || 1) * b[3]; if (Math.abs(input.z) > .5 && Math.abs(input.x) < .45 && input.z * dz < 0) player.x += Math.sign(dx || 1) * sp * .6 * dt; } } }   // walking straight into something slides you around it
   player.moving = Math.hypot(player.vx, player.vz) > .4; player.t += dt;
-  if (player.moving) player.face = Math.atan2(-player.vz, player.vx);
+  if (player.moving) player.face = Math.atan2(-player.vz, player.vx); player.v = Math.hypot(player.vx, player.vz);
   const me = [player.x, player.z];
 
   // hens lay eggs into their coop's tray
@@ -525,8 +544,7 @@ function step(dt){
   }
   // helpers
   for (const h of W.helpers) stepHelper(h, dt);
-  // a loose chicken now and then
-  stepLoose(dt, me);
+  stepEvents(dt, me); stepDog(dt, me); stepFolk(dt); stepFits(dt);
   // flying items
   for (const f of W.fly){ f.t += dt / f.dur; const k = Math.min(1, f.t), to = f.to; f.m.position.set(lerp(f.from[0], to[0], k), lerp(f.from[1], 1, k) + Math.sin(k * Math.PI) * 1.2, lerp(f.from[2], to[1], k)); }
   for (const f of W.fly) if (f.t >= 1){ scene.remove(f.m); f.onLand && f.onLand(); }
@@ -549,9 +567,21 @@ function takeItem(who, kind, from){
   if (who === player){ Sound.pick(who.carry.length); if (who.carry.length >= cap()) floatText('FULL', player.x, 2.4, player.z, 'full'); }
   fly(kind, from, [who.x, who.z], null, .4);
 }
+let sale = null;
 function sellOne(who){
-  const kind = who.carry.pop(), worth = ITEMS[kind].value * sellMult() + save.frac, v = Math.floor(worth + 1e-9); save.frac = Math.max(0, worth - v);
-  fly(kind, [who.x, who.z], W.stall.zone, () => { addCoins(v, STALL[0], STALL[1]); save.sold++; Sound.coin(); });
+  const rush = W.rush ? 2 : 1, kind = who.carry.pop(), worth = ITEMS[kind].value * sellMult() * rush + save.frac, v = Math.floor(worth + 1e-9); save.frac = Math.max(0, worth - v); W.lastSold = kind;
+  if (who === player){ if (!sale) sale = { n: 0, sum: 0, t: 0, el: null }; sale.n++; sale.t = 0; }
+  const mine = who === player ? sale : null;
+  fly(kind, [who.x, who.z], W.stall.zone, () => {
+    save.sold++; if (kind === 'cake') save.cakes++;
+    if (mine){ addCoins(v); mine.sum += v; Sound.coin(Math.min(14, mine.n)); } else { addCoins(v, STALL[0], STALL[1]); if (near([player.x, player.z], STALL, 9)) Sound.coin(0, .35); }
+  });
+}
+function stepSale(dt){
+  if (!sale) return; sale.t += dt; if (sale.t < .55) return;
+  if (sale.sum > 0) floatText('+' + fmt(sale.sum), STALL[0], 2.6, STALL[1], 'coin big');
+  if (sale.n >= 10){ const b = Math.max(1, Math.round(sale.sum * .1)); addCoins(b); floatText('BIG SALE +' + fmt(b), STALL[0], 3.5, STALL[1], 'built'); cheer(); }
+  sale = null;
 }
 function dropToPress(who){
   const J = W.press, i = who.carry.lastIndexOf('apple'); if (i < 0 || J.apples >= PRESS_MAX) return false;
@@ -574,7 +604,7 @@ function buildPad(id){
   if (v.p.repeat){ save.market++; v.paid = 0; Sound.build(); buzz([20, 40, 30]); floatText(`Market level ${save.market + 1}!`, v.p.at[0], 2.2, v.p.at[1], 'built'); popIn(W.stall.g); persist(); updateGoal(true); return; }
   save.built.push(id);
   Sound.build(); buzz([20, 40, 30]); Portal.happytime && Portal.happytime();
-  floatText(v.p.name + '!', v.p.at[0], 2.2, v.p.at[1], 'built'); hideHint();
+  floatText(v.p.name + '!', v.p.at[0], 2.2, v.p.at[1], 'built'); hideHint(); cheer();
   applyBuilt(id, true); padSync(); openDays(true); persist(); updateGoal(true);
   if (id === 'gate2') toast('The east field is open!');
 }
@@ -590,9 +620,24 @@ function jobOf(h){
 }
 function bestCoop(){ let b = null; for (const c of W.coops) if (c.pile > 0 && (!b || c.pile > b.pile)) b = c; return b ? b : null; }
 const nearest = (list, h) => list.reduce((m, f) => Math.hypot(f.x - h.x, f.z - h.z) < Math.hypot(m.x - h.x, m.z - h.z) ? f : m, list[0]);
+// buildings that helpers and customers walk round instead of through
+function bulky(){
+  const b = [[STALL[0], STALL[1] - .6, 1.75, .8]]; for (const c of W.coops) b.push([c.x + .3, c.z, 2.8, 1.65]);
+  if (W.bakery) b.push([BAKERY[0], BAKERY[1] - 1, 2.2, 1.7]); if (W.barn) b.push([BARN[0] + 1.6, BARN[1] - .5, 4.3, 1.6]); if (W.press) b.push([PRESS[0], PRESS[1], 1, .85]);
+  if (W.truck && W.truck.mode === 'here') b.push([DOCK[0], DOCK[1], 1.9, 1]); return b;
+}
 function moveTo(h, tx, tz, dt){
-  const dx = tx - h.x, dz = tz - h.z, d = Math.hypot(dx, dz); if (d < .15) return true;
-  const s = Math.min(d, h.speed * dt); h.x += dx / d * s; h.z += dz / d * s; h.face = Math.atan2(-dz, dx); h.moving = true; return false;
+  const dx = tx - h.x, dz = tz - h.z, d = Math.hypot(dx, dz); if (d < .15){ h.stuck = 0; return true; }
+  const s = Math.min(d, h.speed * dt); let mx = dx / d * s, mz = dz / d * s; h.ghost = Math.max(0, (h.ghost || 0) - dt);
+  if (!h.ghost) for (const b of bulky()){
+    if (Math.abs(tx - b[0]) < b[2] && Math.abs(tz - b[1]) < b[3]) continue;                          // it has business inside this one
+    const nx = h.x + mx - b[0], nz = h.z + mz - b[1]; if (Math.abs(nx) >= b[2] || Math.abs(nz) >= b[3]) continue;
+    if (h.wall !== b[0] * 99 + b[1]){ h.wall = b[0] * 99 + b[1]; h.way = 0; }
+    if (b[2] - Math.abs(nx) < b[3] - Math.abs(nz)){ h.x = b[0] + (Math.sign(nx) || 1) * b[2]; mx = 0; if (!h.way) h.way = Math.sign(Math.abs(dz) > .6 ? dz : nz) || 1; mz = h.way * s; }
+    else { h.z = b[1] + (Math.sign(nz) || 1) * b[3]; mz = 0; if (!h.way) h.way = Math.sign(Math.abs(dx) > .6 ? dx : nx) || 1; mx = h.way * s; }
+    h.stuck = (h.stuck || 0) + dt; if (h.stuck > 4){ h.ghost = 2; h.stuck = 0; } break;              // never trapped for good
+  }
+  h.x += mx; h.z += mz; h.face = Math.atan2(-mz, mx); h.moving = true; return false;
 }
 function stepHelper(h, dt){
   const J = jobOf(h); h.t += dt; h.moving = false; h.wait -= dt;
@@ -616,34 +661,184 @@ function stepHelper(h, dt){
   }
 }
 
-/* ================= Loose chickens ================= */
-let looseIn = 25;
-function stepLoose(dt, me){
-  const L = W.loose;
-  if (!L){
-    if (save.built.length < 1 || !W.coops.length) return;
-    looseIn -= dt; if (looseIn > 0) return;
-    const c = W.coops[Math.floor(Math.random() * W.coops.length)], m = chicken(0xffe066, 0xf2b02a);
-    m.position.set(c.x + 3, 0, c.z); scene.add(m);
-    W.loose = { m, x: c.x + 3, z: c.z, vx: 2, vz: 1, t: 0, life: 22 };
-    floatText('A golden hen got out!', c.x + 3, 2, c.z, 'built'); Sound.cluck();
-    if (!save.tips.loose){ save.tips.loose = 1; toast('Catch the golden hen for a bonus!'); }
-    return;
+/* ================= Surprises: something happens every minute or so ================= */
+// golden hen: catch it. fox: chase it off before it empties a tray. rush: everything sells double. gift: a crate full of coins
+let evIn = 22, evLast = '';
+const evBusy = () => W.loose || W.fox || W.rush || W.gift;
+const treat = () => Math.max(5, Math.round((3 + layRate() * hensPerCoop() * W.coops.length * 11) * Math.sqrt(sellMult())));      // a reward that grows with the farm
+const eastX = () => built('gate2') ? 29 : 11;
+function startEvent(kind){
+  evLast = kind;
+  if (kind === 'hen'){
+    const c = W.coops[Math.floor(Math.random() * W.coops.length)], m = chicken(0xffe066, 0xf2b02a); m.position.set(c.x + 3, 0, c.z); scene.add(m);
+    W.loose = { m, x: c.x + 3, z: c.z, vx: 2, vz: 1, t: 0, life: 22 }; Sound.cluck(); first('loose', 'A golden hen got out! Catch it for a bonus');
+  } else if (kind === 'fox'){
+    const c = bestCoop() || W.coops[0], m = foxModel(), z = c.z + (Math.random() - .5) * 6; scene.add(m);
+    W.fox = { m, x: -25, z, c, mode: 'in', got: 0, t: 0, tick: 0 }; Sound.yelp(); first('fox', 'A fox is after your eggs! Run at it!');
+  } else if (kind === 'rush'){ W.rush = { t: 22, max: 22 }; Sound.bell(); toast('Market rush! Everything sells double'); }
+  else if (kind === 'gift'){
+    let x = 0, z = 0; for (let k = 0; k < 30; k++){ x = clamp(player.x + (Math.random() - .5) * 14, -18, eastX() - 2); z = clamp(player.z + (Math.random() - .5) * 11, -6, 13); if (Math.hypot(x - player.x, z - player.z) > 3.5 && !solids().some(b => Math.abs(x - b[0]) < b[2] + .7 && Math.abs(z - b[1]) < b[3] + .7)) break; }
+    W.gift = { m: giftModel(), x, z, y: 13, t: 0, life: 40 }; scene.add(W.gift.m); Sound.bell(); first('gift', 'A gift is coming down! Go and open it');
   }
-  L.t += dt; L.life -= dt;
-  const dx = L.x - me[0], dz = L.z - me[1], d = Math.hypot(dx, dz);
+}
+function first(tip, text){ if (!save.tips[tip]){ save.tips[tip] = 1; toast(text); } }
+function stepEvents(dt, me){
+  if (W.loose) stepLoose(dt, me); if (W.fox) stepFox(dt, me); if (W.gift) stepGift(dt, me);
+  if (W.rush && (W.rush.t -= dt) <= 0) W.rush = null;
+  stepDrops(dt, me); stepSale(dt);
+  if (evBusy() || !built('basket1')) return;
+  evIn -= dt; if (evIn > 0) return;
+  evIn = 24 + Math.random() * 18; const c = bestCoop(), can = ['hen'];
+  if (built('feed1')){ can.push('gift'); if (c && c.pile >= 6) can.push('fox'); } if (built('helper1')) can.push('rush');
+  const pick = can.filter(k => k !== evLast); startEvent((pick.length ? pick : can)[Math.floor(Math.random() * (pick.length || can.length))]);
+}
+function stepLoose(dt, me){
+  const L = W.loose; L.t += dt; L.life -= dt;
+  const dx = L.x - me[0], dz = L.z - me[1], d = Math.hypot(dx, dz) || 1;
   if (d < 4.5){ L.vx += dx / d * 14 * dt; L.vz += dz / d * 14 * dt; }               // it runs from you, but not fast enough
   else if (Math.random() < dt * 1.5){ const a = Math.random() * TAU; L.vx = Math.cos(a) * 2.5; L.vz = Math.sin(a) * 2.5; }
   const v = Math.hypot(L.vx, L.vz), max = speed() * .72; if (v > max){ L.vx *= max / v; L.vz *= max / v; }
-  L.x = clamp(L.x + L.vx * dt, -20, built('gate2') ? 29 : 11); L.z = clamp(L.z + L.vz * dt, -15, 14);
-  if (L.x <= -20 || L.x >= (built('gate2') ? 29 : 11)) L.vx *= -1; if (Math.abs(L.z) >= 14) L.vz *= -1;
-  L.m.position.set(L.x, 0, L.z); L.m.rotation.y = Math.atan2(-L.vz, L.vx); L.m.userData.walk(L.t);
-  if (d < .9){
-    const bonus = Math.max(5, Math.round(3 + layRate() * hensPerCoop() * W.coops.length * 20));
-    addCoins(bonus, L.x, L.z); Sound.cluck(); Sound.coin(); floatText('CAUGHT!', L.x, 2.4, L.z, 'built'); buzz(30);
-    scene.remove(L.m); W.loose = null; looseIn = 45 + Math.random() * 30; save.caught = (save.caught || 0) + 1;
-  } else if (L.life <= 0){ floatText('It went home', L.x, 2, L.z); scene.remove(L.m); W.loose = null; looseIn = 50 + Math.random() * 30; }
+  L.x = clamp(L.x + L.vx * dt, -20, eastX()); L.z = clamp(L.z + L.vz * dt, -15, 14);
+  if (L.x <= -20 || L.x >= eastX()) L.vx *= -1; if (L.z <= -15 || L.z >= 14) L.vz *= -1;
+  if (d < .95){
+    const bonus = treat(); addCoins(bonus, L.x, L.z); Sound.cluck(); Sound.coin(7); floatText('CAUGHT!', L.x, 2.4, L.z, 'built'); buzz(30); cheer(); for (let k = 0; k < 6; k++) puff(L.x, L.z);
+    scene.remove(L.m); W.loose = null; save.caught++;
+  } else if (L.life <= 0){ floatText('It went home', L.x, 2, L.z); scene.remove(L.m); W.loose = null; }
 }
+const FOX_TAKES = 12;
+function scareFox(who){
+  const F = W.fox; F.mode = 'flee'; F.c.pile = Math.min(COOP_MAX, F.c.pile + F.got); F.got = 0; F.face = null; Sound.yelp(); for (let k = 0; k < 7; k++) puff(F.x, F.z);
+  if (who === 'dog'){ floatText('Good dog!', F.x, 2.2, F.z, 'built'); return; }
+  save.foxes++; addCoins(Math.round(treat() * .8), F.x, F.z); floatText('SHOO!', F.x, 2.4, F.z, 'built'); buzz(40); cheer();
+}
+function stepFox(dt, me){
+  const F = W.fox, go = (x, z, v) => { const dx = x - F.x, dz = z - F.z, d = Math.hypot(dx, dz); F.face = Math.atan2(-dz, dx); F.v = v; if (d < .2) return true; F.x += dx / d * Math.min(d, v * dt); F.z += dz / d * Math.min(d, v * dt); return false; };
+  F.t += dt; F.tick -= dt;
+  if (F.mode !== 'flee' && near(me, [F.x, F.z], 1.7)) return scareFox('you');
+  if (F.mode === 'in'){ if (go(F.c.tray[0] - 1.3, F.c.tray[1] + .5, 3.8)) F.mode = 'steal'; }
+  else if (F.mode === 'steal'){
+    F.v = 0; F.face = 0; if (F.tick <= 0 && F.c.pile > 0){ F.c.pile--; F.got++; F.tick = .5; fly('egg', F.c.tray, [F.x, F.z], null, .4); }
+    if (F.got >= FOX_TAKES || F.c.pile <= 0){ F.mode = 'flee'; floatText(`The fox took ${F.got} eggs!`, F.x, 2.2, F.z, 'full'); }
+  } else if (go(-27, F.z - 3, 8.5) || F.x < -24){ scene.remove(F.m); W.fox = null; }
+}
+function stepGift(dt, me){
+  const K = W.gift; K.t += dt; K.life -= dt; const fell = K.y > 0; K.y = Math.max(0, K.y - dt * 4); if (fell && K.y === 0){ for (let k = 0; k < 8; k++) puff(K.x, K.z); Sound.pick(1); }
+  if (K.y < .5 && near(me, [K.x, K.z], 1.5)){ const v = Math.max(1, Math.round(treat() * 1.6 / 10)); scatter(K.x, K.z, 10, v); Sound.build(); floatText('GIFT!', K.x, 2.4, K.z, 'built'); buzz([20, 40, 30]); cheer(); scene.remove(K.m); W.gift = null; }
+  else if (K.life <= 0){ scene.remove(K.m); W.gift = null; }
+}
+// coins on the ground: run through them, they jump to you
+const drops = [];
+function scatter(x, z, n, v){ for (let k = 0; k < n; k++){ const a = k / n * TAU + Math.random() * .4, r = 2 + Math.random() * 3.5, m = itemMesh('coin'); m.scale.setScalar(1.5); scene.add(m); drops.push({ m, x, z, y: .6, vx: Math.cos(a) * r, vz: Math.sin(a) * r, vy: 5 + Math.random() * 2, v, t: 0 }); } }
+let dropRun = 0, dropT = 0;
+function stepDrops(dt, me){
+  dropT -= dt; if (dropT <= 0) dropRun = 0;
+  for (const c of drops){
+    c.t += dt; c.vy -= 16 * dt; c.y += c.vy * dt; if (c.y < .3){ c.y = .3; c.vy *= -.45; c.vx *= .6; c.vz *= .6; }
+    const dx = me[0] - c.x, dz = me[1] - c.z, d = Math.hypot(dx, dz) || 1; if (c.t > .45 && d < 2.6){ c.vx = dx / d * 9; c.vz = dz / d * 9; }
+    c.x = clamp(c.x + c.vx * dt, -21, 30); c.z = clamp(c.z + c.vz * dt, -15, 14.5);
+    if (c.t > .45 && d < .7){ c.done = 1; addCoins(c.v); Sound.coin(Math.min(14, dropRun++)); dropT = 1; floatText('+' + fmt(c.v), c.x, 1.3, c.z, 'coin'); }
+    else if (c.t > 25){ c.done = 1; addCoins(c.v); }                                  // never lost: what is left behind still counts
+  }
+  for (let i = drops.length - 1; i >= 0; i--) if (drops[i].done){ scene.remove(drops[i].m); drops.splice(i, 1); }
+}
+
+/* ================= The dog, and customers at the market ================= */
+function dogBuild(){ const m = dogModel(); scene.add(m); W.dog = { m, x: 1.5, z: -9, face: 0, v: 0, mode: 'follow', t: 0, digIn: 14, hearts: 0 }; }
+function stepDog(dt, me){
+  const D = W.dog; if (!D) return; D.t += dt; D.v = 0;
+  const go = (x, z, v, stop) => { const dx = x - D.x, dz = z - D.z, d = Math.hypot(dx, dz); if (d <= stop) return true; D.face = Math.atan2(-dz, dx); D.v = Math.min(v, d * 4); D.x += dx / d * D.v * dt; D.z += dz / d * D.v * dt; return false; };
+  const F = W.fox;
+  if (F && F.mode === 'steal' && D.mode !== 'guard'){ D.mode = 'guard'; Sound.bark(); D.guard = 0; }
+  if (D.mode === 'guard'){ if (!F || F.mode === 'flee'){ D.mode = 'follow'; return; } if (go(F.x + .2, F.z + .9, 7.5, .5) && (D.guard += dt) > 1.6){ Sound.bark(); scareFox('dog'); D.mode = 'follow'; } return; }
+  if (D.mode === 'dig'){ if (go(D.dx, D.dz, 6.5, .15)){ D.dig += dt; if (Math.random() < dt * 9) puff(D.x + Math.cos(D.face) * .4, D.z - Math.sin(D.face) * .4, .2); if (D.dig > 1.3){ scatter(D.x, D.z, 4, Math.max(1, Math.round(treat() * .12))); Sound.bark(); D.mode = 'follow'; D.digIn = 34 + Math.random() * 16; } } return; }
+  D.digIn -= dt; if (D.digIn <= 0 && player.moving){ D.mode = 'dig'; D.dig = 0; D.dx = clamp(me[0] + (Math.random() - .5) * 5, -20, eastX() - 1); D.dz = clamp(me[1] + 1 + Math.random() * 2, -14, 14); return; }
+  const rest = go(player.moving ? me[0] - Math.cos(player.face) * 1.4 : me[0] + (D.x < me[0] ? -1.25 : 1.25), player.moving ? me[1] + Math.sin(player.face) * 1.4 : me[1] - .1, speed() * 1.25, player.moving ? .5 : .2);
+  if (rest && !player.moving){ D.sit = (D.sit || 0) + dt; D.hearts -= dt; if (D.sit > 1.4 && D.hearts <= 0){ D.hearts = 2.2; floatText('\u2665', D.x, 1.4, D.z, 'heart'); } } else D.sit = 0;
+}
+const QUEUE = [[2.6, 3.2], [1.7, 4.3], [2.4, 5.6], [.8, 5.3]];
+function stepFolk(dt){
+  const want = save.sold < 12 ? 0 : Math.min(QUEUE.length, 1 + (built('helper1') ? 1 : 0) + (built('bakery') ? 1 : 0) + (W.rush ? 1 : 0));
+  W.folkIn = (W.folkIn || 2) - dt;
+  if (W.folk.length < want && W.folkIn <= 0){
+    W.folkIn = W.rush ? .8 : 3 + Math.random() * 4; const pickOf = a => a[Math.floor(Math.random() * a.length)], slot = QUEUE.findIndex((q, i) => !W.folk.some(f => f.slot === i));
+    const p = person({ skin: pickOf([0xf2c199, 0xe8ad82, 0xb77a50, 0x8d5a3b]), hair: pickOf([0x7a4322, 0xc9622a, 0x2b1a14, 0xf0cf6a, 0xbfb6ad]), style: pickOf(['short', 'braids', 'bun', 'long', 'beard']), shirt: pickOf([0x6fb7e8, 0xf08fb0, 0xffce45, 0x9b7fe0, 0xffffff]), pants: pickOf([0x4a5a78, 0x7a5a48, 0x4a8f8c, 0x8c4a5a]), hat: pickOf(['straw', 'ranger', 'none', 'none', 'cap']), band: pickOf([0xe8453a, 0x3a8de0, 0x4fa055]), scarf: null });
+    scene.add(p); W.folk.push({ p, slot, x: -25, z: 4.2, carry: [], mode: 'come', wait: 0, speed: 2.7 + Math.random() * .8, face: 0 });
+  }
+  for (const f of W.folk){
+    f.moving = false; const q = QUEUE[f.slot];
+    if (f.mode === 'come'){ if (moveTo(f, q[0], q[1], dt)){ f.mode = 'buy'; f.wait = 1.5 + Math.random() * 3; f.face = Math.atan2(-(STALL[1] - f.z), STALL[0] - f.x); } }
+    else if (f.mode === 'buy'){ f.wait -= dt; if (f.wait <= 0){ f.mode = 'go'; f.carry.push(W.lastSold || 'egg'); fly(W.lastSold || 'egg', STALL, [f.x, f.z]); f.p.userData.hop = 1; } }
+    else if (moveTo(f, -26, 4.8, dt)) f.gone = 1;
+  }
+  for (const f of W.folk) if (f.gone){ scene.remove(f.p); f.p.traverse(m => m.geometry && m.geometry.dispose()); }
+  W.folk = W.folk.filter(f => !f.gone);
+}
+
+/* ---------- models for the surprises ---------- */
+function foxModel(){
+  const g = new THREE.Group(), c = 0xe8772e, w = 0xfff3e2, d = 0x3a2418;
+  const b = new THREE.Group(); g.add(b); part(b, GEO.sph, c, 0, .42, 0, .42, .2, .2); part(b, GEO.sph, w, .1, .36, 0, .3, .16, .16);
+  part(b, GEO.sph, c, .46, .6, 0, .2, .18, .19); part(b, GEO.cone, w, .66, .55, 0, .1, .22, .11, 0, 0, -Math.PI / 2); part(b, GEO.sph, d, .77, .56, 0, .035, .035, .035);
+  for (const k of [-1, 1]){ part(b, GEO.cone, c, .4, .82, k * .11, .07, .2, .06); part(b, GEO.sph, d, .6, .64, k * .09, .025, .035, .025); }
+  const tail = new THREE.Group(); tail.position.set(-.38, .48, 0); part(tail, GEO.sph, c, -.25, .06, 0, .3, .13, .13, 0, 0, -.3); part(tail, GEO.sph, w, -.5, .14, 0, .12, .09, .09); b.add(tail);
+  const legs = [[.24, .1], [.24, -.1], [-.24, .1], [-.24, -.1]].map(([x, z]) => { const l = new THREE.Group(); l.position.set(x, .32, z); part(l, GEO.cyl6, d, 0, -.16, 0, .045, .32, .045); g.add(l); return l; });
+  bake(b); bake(tail); g.userData = { b, tail, legs }; g.scale.setScalar(1.15); return g;
+}
+function dogModel(){
+  const g = new THREE.Group(), c = 0xf5e6cc, e = 0x9a6232, d = 0x2b1a14;
+  const b = new THREE.Group(); g.add(b); part(b, GEO.sph, c, 0, .42, 0, .4, .22, .22); part(b, GEO.sph, e, -.12, .5, .03, .22, .16, .2);
+  const head = new THREE.Group(); head.position.set(.42, .66, 0); b.add(head); part(head, GEO.sph, c, 0, 0, 0, .22, .2, .21); part(head, GEO.sph, c, .19, -.05, 0, .13, .1, .11); part(head, GEO.sph, d, .31, -.02, 0, .045, .04, .05); part(head, GEO.sph, e, .02, .06, .1, .14, .13, .12);
+  for (const k of [-1, 1]){ part(head, GEO.sph, e, -.03, .02, k * .21, .07, .15, .05, k * -.2, 0, 0); part(head, GEO.sph, d, .17, .05, k * .085, .028, .038, .028); } part(head, GEO.sph, 0xf06a7a, .24, -.13, 0, .06, .02, .04);
+  part(b, GEO.cyl, 0xe8453a, .3, .55, 0, .17, .05, .17, 0, 0, -.9);
+  const tail = new THREE.Group(); tail.position.set(-.37, .52, 0); part(tail, GEO.sph, e, -.1, .12, 0, .06, .17, .06, 0, 0, .7); b.add(tail);
+  const legs = [[.22, .12], [.22, -.12], [-.22, .12], [-.22, -.12]].map(([x, z]) => { const l = new THREE.Group(); l.position.set(x, .3, z); part(l, GEO.cyl6, c, 0, -.14, 0, .06, .3, .06); g.add(l); return l; });
+  bake(b); bake(head); g.userData = { b, tail, legs, head }; g.scale.setScalar(1.05); return g;
+}
+function giftModel(){
+  const g = new THREE.Group(); part(g, GEO.box, 0xf06a9c, 0, .45, 0, .9, .8, .9); part(g, GEO.box, 0xffe066, 0, .45, 0, .93, .82, .2); part(g, GEO.box, 0xffe066, 0, .45, 0, .2, .82, .93); for (const k of [-1, 1]) part(g, GEO.sph, 0xffe066, 0, .95, k * .16, .1, .1, .17, k * .4, 0, 0);
+  const chute = new THREE.Group(); part(chute, GEO.sph, 0xffffff, 0, 3, 0, 1.25, .7, 1.25); for (let k = 0; k < 6; k++){ const a = k / 6 * TAU; part(chute, GEO.sph, k % 2 ? 0xf06a9c : 0x6fd0e8, Math.cos(a) * .62, 2.98, Math.sin(a) * .62, .66, .62, .66); } for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) part(chute, GEO.cyl6, 0x8a7a66, x * .6, 1.75, z * .6, .02, 2.1, .02, z * .4, 0, -x * .4);
+  bake(g); bake(chute); g.add(chute); g.userData.chute = chute; return g;
+}
+function trot(u, v, t, dt){ const k = Math.min(1, v / 4), q = t * (6 + v * 1.7); u.legs.forEach((l, i) => { l.rotation.z = Math.sin(q + (i === 0 || i === 3 ? 0 : Math.PI)) * .75 * k; }); u.b.position.y = Math.abs(Math.sin(q)) * .06 * k; }
+const turnTo = (m, a, dt) => { m.rotation.y += Math.atan2(Math.sin(a - m.rotation.y), Math.cos(a - m.rotation.y)) * (1 - Math.exp(-11 * dt)); };
+function drawEvents(now, dt){
+  const L = W.loose, F = W.fox, K = W.gift, D = W.dog; let at = null, text = '';
+  if (L){ L.m.position.set(L.x, Math.abs(Math.sin(L.t * 9)) * .1, L.z); turnTo(L.m, Math.atan2(-L.vz, L.vx), dt); L.m.userData.walk(L.t); at = [L.x, L.z]; text = 'Golden hen'; }
+  if (F){ const u = F.m.userData; F.m.position.set(F.x, 0, F.z); if (F.face != null) turnTo(F.m, F.face, dt); trot(u, F.v || 0, F.t, dt); u.tail.rotation.y = Math.sin(F.t * 5) * .35; u.b.rotation.z = F.mode === 'steal' ? -.16 + Math.sin(F.t * 12) * .08 : 0; if (F.mode !== 'flee'){ at = [F.x, F.z]; text = 'Fox!'; } }
+  if (K){ K.m.position.set(K.x, K.y, K.z); K.m.rotation.z = K.y > 0 ? Math.sin(K.t * 2) * .1 : 0; const ch = K.m.userData.chute; if (K.y <= 0){ ch.scale.multiplyScalar(Math.max(0, 1 - dt * 6)); if (ch.scale.x < .05) ch.visible = false; const b = 1 + Math.max(0, Math.sin(K.t * 5)) * .06; K.m.scale.set(2 - b, b, 2 - b); } at = [K.x, K.z]; text = 'Gift'; }
+  if (D){ const u = D.m.userData; D.m.position.set(D.x, 0, D.z); turnTo(D.m, D.face, dt); trot(u, D.v, D.t, dt); u.tail.rotation.x = Math.sin(now * (D.sit ? 16 : 11)) * .55; const sit = D.sit > .4 ? 1 : 0; u.b.rotation.z += ((sit ? .42 : D.mode === 'dig' && D.v < .2 ? -.3 + Math.sin(now * 22) * .08 : 0) - u.b.rotation.z) * Math.min(1, dt * 9); u.head.rotation.z = -u.b.rotation.z * .8; }
+  for (const c of drops){ c.m.position.set(c.x, c.y, c.z); c.m.rotation.y += dt * 6; }
+  // a tag over the surprise, held at the screen's edge when it is out of view
+  const el = $('alert'); if (!at) el.style.display = 'none';
+  else { const s = toScreen(at[0], 1.7, at[1]), top = $('hud').getBoundingClientRect().bottom + 26, x = clamp(s.behind ? innerWidth - s.x : s.x, 52, innerWidth - 52), y = clamp(s.behind ? innerHeight : s.y, top, innerHeight - 34); el.style.display = ''; if (el.textContent !== text) el.textContent = text; el.className = text === 'Fox!' ? 'fox' : ''; el.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`; }
+  const R = $('rush'); R.classList.toggle('on', !!W.rush); if (W.rush) R.querySelector('i').style.width = 100 * W.rush.t / W.rush.max + '%';
+}
+
+/* ================= The wardrobe ================= */
+let shots = null;
+// every outfit photographed once by a small renderer of its own, which is then thrown away
+function fitShots(){
+  if (shots) return shots; shots = {};
+  try {
+    const R2 = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true }); R2.setSize(150, 180); R2.toneMapping = THREE.ACESFilmicToneMapping; R2.toneMappingExposure = 1.05;
+    const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(24, 150 / 180, .1, 30); sc.add(new THREE.HemisphereLight(0xffffff, 0x9a8a6a, 1.6)); const l = new THREE.DirectionalLight(0xfff1d8, 2.2); l.position.set(3, 5, 4); sc.add(l); cam.position.set(0, 1.8, 5.5); cam.lookAt(0, 1, 0);
+    for (const o of OUTFITS){ const g = person(o); sc.add(g); animate(g, { x: 0, z: 0, face: -Math.PI / 2 + .35, v: 0 }, .016); g.userData.eyes.scale.y = 1; R2.render(sc, cam); shots[o.id] = R2.domElement.toDataURL(); sc.remove(g); g.traverse(m => m.geometry && m.geometry.dispose()); }
+    R2.dispose(); R2.forceContextLoss && R2.forceContextLoss();
+  } catch(e){}
+  return shots;
+}
+function showWardrobe(){
+  const pics = fitShots();
+  $('fits').replaceChildren(...OUTFITS.map(o => {
+    const b = document.createElement('button'), im = document.createElement('img'), t = document.createElement('b'), u = document.createElement('span'), open = fitOpen(o);
+    b.className = 'fit' + (open ? '' : ' shut') + (save.outfit === o.id ? ' on' : ''); b.dataset.fit = o.id; im.alt = ''; if (pics[o.id]) im.src = pics[o.id]; t.textContent = o.name; u.textContent = open ? (save.outfit === o.id ? 'Wearing' : 'Wear') : `${o.need[2]} (${fitCount(o)}/${o.need[1]})`; b.append(im, t, u);
+    b.onclick = () => { if (!open) return; save.outfit = o.id; wear(o.id); Sound.init(); Sound.pick(8); cheer(); persist(); showWardrobe(); }; return b;
+  })); $('wardrobe').classList.add('on');
+}
+$('fitBtn').onclick = showWardrobe; $('fitOk').onclick = () => $('wardrobe').classList.remove('on');
+// tell the player once when an outfit is earned
+let fitT = 0;
+function stepFits(dt){ fitT -= dt; if (fitT > 0) return; fitT = 1; for (const o of OUTFITS) if (o.need && fitOpen(o) && !save.fits.includes(o.id)){ save.fits.push(o.id); toast(`New outfit: ${o.name}!`); Sound.build(); cheer(); persist(); break; } }
 
 /* ================= HUD: coins, the next goal, the guide arrow ================= */
 function nextPad(){ let best = null; for (const [, v] of W.pads) if (padLocked(v.p)) continue; else if (!best || v.p.cost - v.paid < best.p.cost - best.paid) best = v; return best; }
@@ -662,7 +857,7 @@ const arrow = (() => { const g = new THREE.Group(); const m = new THREE.MeshBasi
 function guide(){
   // point at the next thing worth doing: an affordable pad, else where the money is
   const v = nextPad(), me = [player.x, player.z]; let to = null;
-  if (v && save.coins >= Math.min(v.p.cost - v.paid, 1) && (save.coins >= (v.p.cost - v.paid) || save.coins > 30)) to = v.p.at;
+  if (W.fox && W.fox.mode !== 'flee') to = [W.fox.x, W.fox.z]; else if (v && save.coins >= Math.min(v.p.cost - v.paid, 1) && (save.coins >= (v.p.cost - v.paid) || (save.coins > 30 && player.carry.length < cap()))) to = v.p.at;
   else if (player.carry.length >= cap() || (player.carry.length && !W.coops.some(c => c.pile > 0))) to = W.stall.zone;
   else { const c = bestCoop(); if (c && !W.helpers.some(h => h.id === 'helper1') ) to = c.tray; else if (v) to = v.p.at; }
   if (!to || near(me, to, 2.2)){ arrow.visible = false; return; }
@@ -671,7 +866,7 @@ function guide(){
 }
 
 /* ================= Drawing ================= */
-const camPos = new THREE.Vector3(0, 12.5, 13); let camZoom = 1;
+const look = { x: 0, z: 0 }, camPos = new THREE.Vector3(0, 12.5, 13); let camZoom = 1;
 function resize(){
   const w = innerWidth, h = innerHeight; renderer.setPixelRatio(Math.min(devicePixelRatio || 1, touch ? 1.6 : 2)); renderer.setSize(w, h, false);
   camera.aspect = w / h; camera.updateProjectionMatrix();
@@ -681,15 +876,18 @@ addEventListener('resize', resize); resize();
 function draw(now, dt){
   // camera follows the player from above and behind
   const tx = player.x, tz = player.z, Z = camZoom;
-  camPos.lerp(new THREE.Vector3(tx, 12.5 * Z, tz + 11 * Z), Math.min(1, dt * 5));
+  // it looks a little ahead of where you are running
+  look.x += (player.vx * .28 - look.x) * Math.min(1, dt * 2.5); look.z += (player.vz * .28 - look.z) * Math.min(1, dt * 2.5);
+  camPos.lerp(new THREE.Vector3(tx + look.x, 12.5 * Z, tz + look.z + 11 * Z), Math.min(1, dt * 6));
   camera.position.copy(camPos); camera.lookAt(camPos.x, 0, camPos.z - 11 * Z);
   sun.position.set(tx + 12, 30, tz + 8); sun.target.position.set(tx, 0, tz);
   // player and helpers
-  for (const who of [player, ...W.helpers]){
-    const p = who.p; p.position.set(who.x, 0, who.z); p.rotation.y = who.face || 0;
-    animatePerson(p, who.moving, who.t, who.carry.length > 0);
-    showStack(p.userData.stack, who.carry);
+  for (const who of [player, ...W.helpers, ...W.folk]){
+    const v = who === player ? player.v || 0 : who.moving ? who.speed : 0, a = { x: who.x, z: who.z, face: who.face, v, carrying: who.carry.length > 0 };
+    if (animate(who.p, a, dt) && who === player && v > 3) puff(who.x - Math.cos(who.face) * .25, who.z + Math.sin(who.face) * .25, .16);
+    showStack(who.p.userData.stack, who.carry); swayStack(who.p, a, dt);
   }
+  drawEvents(now, dt);
   // coop piles, hens wandering in the run, wheat, bakery trays
   for (const c of W.coops){
     showPile(c.eggs, c.pile, 'egg', 5, 30);
@@ -717,7 +915,7 @@ function draw(now, dt){
   }
   for (const p of pops){ p.t += dt; const k = Math.min(1, p.t / .55); p.g.scale.setScalar(k < 1 ? 1 + Math.sin(k * Math.PI) * .25 - (1 - k) * .9 : 1); }
   for (let i = pops.length - 1; i >= 0; i--) if (pops[i].t > .55){ pops[i].g.scale.setScalar(1); pops.splice(i, 1); }
-  for (const p of puffs){ p.life -= dt; p.m.position.x += p.vx * dt; p.m.position.z += p.vz * dt; p.m.position.y += dt * .8; p.m.scale.setScalar(.35 * Math.max(0, p.life)); }
+  for (const p of puffs){ p.life -= dt; p.m.position.x += p.vx * dt; p.m.position.z += p.vz * dt; p.m.position.y += dt * .8; p.m.scale.setScalar(p.size * Math.max(.001, p.life)); }
   for (let i = puffs.length - 1; i >= 0; i--) if (puffs[i].life <= 0){ scene.remove(puffs[i].m); puffs.splice(i, 1); }
   for (const f of floats){ f.t += dt; const s = toScreen(f.x, f.y + f.t * 1.2, f.z); f.el.style.transform = `translate(${s.x}px,${s.y}px) translate(-50%,-50%)`; f.el.style.opacity = String(Math.min(1, 2.4 - f.t * 2)); }
   for (let i = floats.length - 1; i >= 0; i--) if (floats[i].t > 1.2){ floats[i].el.remove(); floats.splice(i, 1); }
@@ -737,10 +935,14 @@ function wander(list, x0, x1, z0, z1, dt, v, now){
     if (d < .1){ if (Math.random() < dt * .4){ u.tx = x0 + Math.random() * (x1 - x0); u.tz = z0 + Math.random() * (z1 - z0); } continue; }
     m.position.x += dx / d * Math.min(d, dt * v); m.position.z += dz / d * Math.min(d, dt * v); m.rotation.y = Math.atan2(-dz, dx); u.walk(now + m.id); }
 }
+const trayGeo = new THREE.CylinderGeometry(.27, .22, .07, 14);
 function showStack(g, carry){
-  const key = carry.join(); if (g.userData.key === key) return; g.userData.key = key;
+  const key = carry.join(); if (g.userData.key === key) return; const grew = (g.userData.n || 0) < carry.length; g.userData.key = key; g.userData.n = carry.length;
   while (g.children.length) g.remove(g.children[0]);
-  let y = 0; carry.forEach((k, i) => { const m = itemMesh(k); m.position.set(0, y, (i % 2 ? .04 : -.04)); y += ITEM_H[k]; g.add(m); });
+  if (!carry.length) return;
+  const tray = new THREE.Mesh(trayGeo, mat(0xa8743f)); tray.castShadow = true; g.add(tray);
+  const wide = carry.length > 6, y = [.04, .04]; carry.forEach((k, i) => { const m = itemMesh(k), c = wide ? i % 2 : 0; m.userData = { y: y[c], bz: wide ? (c ? .12 : -.12) : i % 2 ? .025 : -.025 }; if (k === 'cake') m.scale.setScalar(.8); y[c] += ITEM_H[k] * (k === 'cake' ? .8 : 1); g.add(m); });
+  if (grew){ const top = g.children[g.children.length - 1]; top.scale.multiplyScalar(1.25); }
 }
 
 /* ================= Messages ================= */
@@ -809,7 +1011,7 @@ function boot(){
   repair(); saveLoaded = true;
   stallBuild(); coopBuild('coop1');
   for (const id of save.built) applyBuilt(id, false);
-  padSync(); $('mute').classList.toggle('off', save.muted);
+  padSync(); $('mute').classList.toggle('off', save.muted); if (save.outfit !== OUTFITS[0].id) wear(save.outfit);
   const away = save.seen ? (Date.now() - save.seen) / 1000 : 0, news = newDay();
   save.sessions++; openDays(false); nestSync(); breedHens();
   if (away > 120 || news.length){ const secs = clamp(away, 0, OFFLINE_CAP), coins = awayEarnings(secs); showAway(secs, coins, Math.max(0, away), news); }
@@ -823,6 +1025,6 @@ document.addEventListener('visibilitychange', () => { if (document.hidden){ sync
 Portal.loadSave(SAVE_KEY).then(s => { save = parse(s); boot(); });
 
 if (DEBUG) window.__cv = {
-  get save(){ return save; }, W, player, PADS, input, step, cap, speed, built, padOpen, nextPad, layRate, awayEarnings, newDay, tomorrowList, BREEDS, sellMult,
+  get save(){ return save; }, W, player, PADS, input, step, cap, speed, built, padOpen, nextPad, layRate, awayEarnings, newDay, tomorrowList, BREEDS, sellMult, startEvent, OUTFITS, fitOpen, wear, drops, calls: () => renderer.info.render.calls, tris: () => renderer.info.render.triangles, set evIn(v){ evIn = v; },
   setView(w, h){ camera.aspect = w / h; camera.updateProjectionMatrix(); },
 };
