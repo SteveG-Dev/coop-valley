@@ -1,6 +1,7 @@
 // Things to get better at and be proud of: goals and levels with a choice of perks, the Egg Dash,
 // fishing, the giant pumpkin and the garden shop. game.js passes in what it needs to share (C).
 import * as THREE from './three.module.min.js';
+import { ART } from './art.js';
 
 const $ = id => document.getElementById(id), TAU = Math.PI * 2;
 const pick = a => a[Math.floor(Math.random() * a.length)];
@@ -172,12 +173,7 @@ export function createExtras(C){
   /* ================= Fishing: wait for the bite, then stop the marker in the green ================= */
   let fish = null, still = 0, rod = null;
   function pondBuild(){
-    const g = group(POND[0], POND[1]); const round = new THREE.CylinderGeometry(1, 1, 1, 44), P = (c, y, a, b) => { const m = new THREE.Mesh(round, mat(c, c === 0x4aa8d8 ? .15 : .9, false)); m.position.y = y; m.scale.set(a, .04, b); m.receiveShadow = true; g.add(m); return m; };
-    P(0xd9c08a, .02, 4.7, 3.9); P(0x4aa8d8, .05, 4.2, 3.4); P(0x7cc8ea, .075, 2.6, 2);
-    const d = new THREE.Group(); g.add(d); for (let k = 0; k < 6; k++) part(d, GEO.box, k % 2 ? 0xa8743f : 0x9a6632, -5.1 + k * .38, .2, 0, .34, .1, 1.5); for (const [x, z] of [[-5.1, .7], [-5.1, -.7], [-3.2, .7], [-3.2, -.7]]) part(d, GEO.cyl6, 0x6b4128, x, .25, z, .08, .6, .08);
-    for (const [x, z, r] of [[1.6, 1.8, .42], [2.4, .9, .3], [.2, -2.2, .38], [-1.2, 2.3, .33]]) part(d, GEO.cyl, 0x4fa040, x, .11, z, r, .03, r); part(d, GEO.sph, 0xff9fc0, 1.7, .18, 1.75, .13, .1, .13);
-    for (let k = 0; k < 9; k++){ const a = .7 + k * .22; part(d, GEO.cone5, 0x5c9a3a, Math.cos(a) * 4.3, .5, Math.sin(a) * 3.6, .07, 1, .07); part(d, GEO.cyl6, 0x7a4a22, Math.cos(a) * 4.3, 1.05, Math.sin(a) * 3.6, .06, .22, .06); }
-    for (const [x, z, r] of [[-1.5, -3.6, .35], [2.6, -3.1, .45], [4.4, .4, .4]]) part(d, GEO.ico, 0x9aa0a6, x, .15, z, r, r * .7, r); bake(d);
+    const g = group(POND[0], POND[1]), d = new THREE.Group(); g.add(d); ART.pond(g, d); bake(d);
     const shadow = [0, 1, 2].map(k => { const m = new THREE.Mesh(GEO.sph, new THREE.MeshBasicMaterial({ color: 0x1f5a80, transparent: true, opacity: .35 })); m.scale.set(.34, .02, .12); m.position.y = .105; g.add(m); return { m, a: k * 2.1, r: .5 + k * .16 }; });
     const bob = new THREE.Group(); part(bob, GEO.sph, 0xe8453a, 0, .06, 0, .13, .13, .13); part(bob, GEO.sph, 0xffffff, 0, 0, 0, .125, .1, .125); bob.visible = false; scene.add(bob);
     const line = new THREE.Line(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0, 0, 0], 3)), new THREE.LineBasicMaterial({ color: 0xffffff })); line.frustumCulled = false; line.visible = false; scene.add(line);
@@ -214,7 +210,7 @@ export function createExtras(C){
   /* ================= The giant pumpkin: it grows a bit on every day you visit ================= */
   let pump = null;
   function pumpBuild(){
-    const g = group(PUMP_AT[0], PUMP_AT[1]), bed = new THREE.Group(); g.add(bed); part(bed, GEO.cyl, 0x7a4e28, 0, .05, 0, 1.25, .1, 1.05); for (let k = 0; k < 7; k++){ const a = k / 7 * TAU; part(bed, GEO.ico, 0x4fa040, Math.cos(a) * 1.1, .16, Math.sin(a) * .9, .26, .1, .22); } bake(bed);
+    const g = group(PUMP_AT[0], PUMP_AT[1]), bed = new THREE.Group(); g.add(bed); part(bed, GEO.cyl, 0x7a4e28, 0, .05, 0, 1.25, .1, 1.05); for (let k = 0; k < 7; k++){ const a = k / 7 * TAU; for (const q of [-.14, 0, .14]) part(bed, GEO.sph, q ? 0x62ab3f : 0x74bd45, Math.cos(a + q) * (q ? 1.05 : 1.16), .16, Math.sin(a + q) * (q ? .86 : .96), .17, .06, .12, 0, -a, .25); } bake(bed);
     const p = new THREE.Group(); for (let k = 0; k < 8; k++){ const a = k / 8 * TAU; part(p, GEO.sph, k % 2 ? 0xf08a24 : 0xe8791a, Math.cos(a) * .42, .55, Math.sin(a) * .42, .44, .56, .44); } part(p, GEO.cyl6, 0x5a7a2c, 0, 1.16, 0, .09, .28, .09, 0, 0, .25); bake(p); g.add(p);
     const l = el('div', 'pad order'); l.append(el('b', '', 'Giant pumpkin'), el('span', ''), el('i', 'plain', '')); $('labels').appendChild(l); pump = { g, p, l, size: 0, asked: 0 };
   }

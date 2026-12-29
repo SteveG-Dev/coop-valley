@@ -3,6 +3,7 @@
 // and the farm keeps earning a little while you're away.
 import * as THREE from './three.module.min.js';
 import { person, animate, swayStack, OUTFITS } from './people.js';
+import { GEO, mat, part, bake, bakeGeo, bakedMat, wind, dirt, scenery, ART, chicken, cow, cropGeos, sproutGeo, cropMats, soil, orchardTree, padTex, fillTex } from './art.js';
 import { createExtras, repairExtras, JETTY } from './extras.js';
 
 const Portal = window.Portal;
@@ -104,59 +105,22 @@ try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPrefere
 if (!renderer){ $('nogl').classList.add('on'); throw new Error('no WebGL'); }
 const touch = matchMedia('(pointer: coarse)').matches;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+renderer.toneMapping = THREE.NeutralToneMapping; renderer.toneMappingExposure = 1;
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x9fd6f2);
-scene.fog = new THREE.Fog(0x9fd6f2, 60, 140);
+scene.background = new THREE.Color(0xbfe6f5);
+scene.fog = new THREE.Fog(0xbfe6f5, 34, 95);
 const camera = new THREE.PerspectiveCamera(38, 1, .5, 400);
-scene.add(new THREE.HemisphereLight(0xeaf6ff, 0x6e8a3c, 1.35));
-const sun = new THREE.DirectionalLight(0xfff1d8, 2.4);
+scene.add(new THREE.HemisphereLight(0xdcecff, 0x9fb268, 1.55));
+const sun = new THREE.DirectionalLight(0xffe9c4, 2.5);
 sun.castShadow = true; sun.shadow.mapSize.set(touch ? 1024 : 2048, touch ? 1024 : 2048);
-Object.assign(sun.shadow.camera, { left: -30, right: 30, top: 30, bottom: -30, near: 1, far: 120 });
+Object.assign(sun.shadow.camera, { left: -25, right: 25, top: 25, bottom: -25, near: 1, far: 90 });
 sun.shadow.bias = -.0004; sun.shadow.normalBias = .03;
 scene.add(sun, sun.target);
 
-/* ================= Model kit ================= */
-const GEO = {
-  box: new THREE.BoxGeometry(1, 1, 1), cyl: new THREE.CylinderGeometry(1, 1, 1, 10), cyl6: new THREE.CylinderGeometry(1, 1, 1, 6),
-  cone: new THREE.ConeGeometry(1, 1, 8), cone5: new THREE.ConeGeometry(1, 1, 5), ico: new THREE.IcosahedronGeometry(1, 0), ico1: new THREE.IcosahedronGeometry(1, 1),
-  sph: new THREE.SphereGeometry(1, 14, 10), prism: new THREE.CylinderGeometry(1, 1, 1, 3).rotateZ(-Math.PI / 2).rotateX(-Math.PI / 2),
-  plane: new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
-};
-const matCache = new Map();
-const mat = (c, rough = .8, flat = true) => { const k = c + '/' + rough + flat; if (!matCache.has(k)) matCache.set(k, new THREE.MeshStandardMaterial({ color: c, roughness: rough, flatShading: flat })); return matCache.get(k); };
-function part(g, geo, color, x, y, z, sx, sy, sz, rx = 0, ry = 0, rz = 0, opt = {}){
-  const m = new THREE.Mesh(geo, opt.mat || mat(color, opt.rough ?? .8)); m.position.set(x, y, z); m.scale.set(sx, sy, sz); m.rotation.set(rx, ry, rz);
-  m.castShadow = opt.cast !== false; m.receiveShadow = true; g.add(m); return m;
-}
-// melts a model's fixed parts into one mesh with the colours baked in: one draw instead of dozens
-const bakedMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .78, flatShading: true });
-function bakeGeo(parts){
-  const P = [], C = [];
-  for (const m of parts){ m.updateMatrix(); const q = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone(); q.applyMatrix4(m.matrix); const a = q.attributes.position.array, c = m.material.color; for (let i = 0; i < a.length; i++) P.push(a[i]); for (let i = 0; i < a.length / 3; i++) C.push(c.r, c.g, c.b); q.dispose(); }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.computeVertexNormals(); return g;
-}
-function bake(g, keep = []){
-  const parts = g.children.filter(m => m.isMesh && !m.isInstancedMesh && !m.material.map && !m.material.transparent && !m.children.length && !keep.includes(m)); if (parts.length < 2) return parts[0];
-  const out = new THREE.Mesh(bakeGeo(parts), bakedMat); out.castShadow = out.receiveShadow = true; for (const m of parts) g.remove(m); g.add(out); return out;
-}
+/* ================= Model kit (shapes, ground and buildings are in art.js) ================= */
 function group(x = 0, z = 0){ const g = new THREE.Group(); g.position.set(x, 0, z); scene.add(g); return g; }
 
-// a chicken (about 0.5 m long); walk(t) animates it
-function chicken(color = 0xfbf7ee, wing = 0xeee2cc){
-  const g = new THREE.Group(), s = .055;
-  part(g, GEO.ico1, color, 0, 6 * s + .1, 0, 7 * s, 6 * s, 5.6 * s);
-  part(g, GEO.ico1, color, 5 * s, 11 * s + .1, 0, 3.8 * s, 3.8 * s, 3.8 * s);
-  for (const [dx, dy, r] of [[3.6, 15, 1.7], [5.4, 15.6, 1.9], [7.1, 14.8, 1.5]]) part(g, GEO.ico, 0xe8382c, dx * s, dy * s + .1, 0, r * s, r * s, r * s);
-  part(g, GEO.cone5, 0xf5a10f, 9.6 * s, 10.8 * s + .1, 0, 1.6 * s, 4 * s, 1.6 * s, 0, 0, -Math.PI / 2);
-  for (const z of [-1, 1]) part(g, GEO.ico, 0x1b120a, 6.6 * s, 12 * s + .1, z * 2.9 * s, .9 * s, .9 * s, .9 * s, 0, 0, 0, { cast: false });
-  part(g, GEO.cone5, wing, -7 * s, 9 * s + .1, 0, 3.4 * s, 7 * s, 3 * s, 0, 0, .9);
-  const legs = [-1, 1].map(z => part(g, GEO.cyl6, 0xf5a10f, 0, .06, z * 1.8 * s, .035, .12, .035));
-  const body = bake(g, legs);
-  g.userData.walk = t => { legs[0].rotation.z = Math.sin(t * 14) * .6; legs[1].rotation.z = -Math.sin(t * 14) * .6; body.position.y = Math.abs(Math.sin(t * 14)) * .03; };
-  return g;
-}
 // items: one mesh per kind, cloned into stacks and trays
 const itemGeos = {};
 function itemGeo(kind){
@@ -175,42 +139,20 @@ function itemMesh(kind){ const m = new THREE.Mesh(itemGeo(kind), bakedMat); m.ca
 const ITEM_H = { egg: .2, wheat: .15, cake: .19, coin: .05, apple: .2, juice: .25, milk: .25 };
 
 /* ================= The farm: ground, paths, fences, trees ================= */
-let W_FENCE = null;          // the east fence comes down when the field is bought
+let flutter = null, W_FENCE = null;          // the east fence comes down when the field is bought
 {
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(220, 220).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x86c45a, roughness: 1 }));
-  ground.receiveShadow = true; scene.add(ground);
-  const path = (x, z, w, d) => { const m = new THREE.Mesh(GEO.plane, mat(0xd7b37a, 1)); m.position.set(x, .01, z); m.scale.set(w, 1, d); m.receiveShadow = true; scene.add(m); };
-  path(0, 4, 26, 3); path(-1.5, -6, 3, 20); path(-10.5, -6, 3, 20); path(14, 4, 12, 3); path(5, 1, 3, 6);
-  // grass tufts and flowers, all in one instanced mesh each
-  const tuft = new THREE.InstancedMesh(new THREE.ConeGeometry(.08, .3, 4), mat(0x5ea33a), 900), flower = new THREE.InstancedMesh(GEO.ico, mat(0xffffff), 160), o = new THREE.Object3D();
-  let r = 7; const rnd = () => (r = (r * 16807) % 2147483647) / 2147483647;
-  for (let i = 0; i < 900; i++){ o.position.set(rnd() * 90 - 40, .12, rnd() * 70 - 40); o.rotation.set(0, rnd() * 6, (rnd() - .5) * .5); o.scale.setScalar(.6 + rnd()); o.updateMatrix(); tuft.setMatrixAt(i, o.matrix); }
-  const fc = [0xffffff, 0xffd84d, 0xff8fb0, 0xb48cff], col = new THREE.Color();
-  for (let i = 0; i < 160; i++){ o.position.set(rnd() * 90 - 40, .1, rnd() * 70 - 40); o.scale.setScalar(.07); o.updateMatrix(); flower.setMatrixAt(i, o.matrix); flower.setColorAt(i, col.set(fc[i % 4])); }
-  scene.add(tuft, flower);
-  // trees around the edge
-  const trunk = new THREE.InstancedMesh(GEO.cyl6, mat(0x7a4a22), 90), crown = new THREE.InstancedMesh(GEO.ico, mat(0x3f8f37), 90);
-  crown.castShadow = trunk.castShadow = true; let n = 0;
-  const treeAt = (x, z, s) => { o.position.set(x, 1 * s, z); o.scale.set(.25 * s, 2 * s, .25 * s); o.rotation.set(0, 0, 0); o.updateMatrix(); trunk.setMatrixAt(n, o.matrix); o.position.set(x, 2.6 * s, z); o.scale.set(1.3 * s, 1.5 * s, 1.3 * s); o.rotation.set(rnd(), rnd() * 6, 0); o.updateMatrix(); crown.setMatrixAt(n, o.matrix); crown.setColorAt(n, col.set([0x3f8f37, 0x4fa040, 0x357a30][n % 3])); n++; };
-  for (let i = 0; i < 90; i++){ const a = rnd() * TAU, d = 34 + rnd() * 18; const x = Math.cos(a) * d * 1.2 + 6, z = Math.sin(a) * d * .85 - 2; treeAt(x, z, .9 + rnd() * .8); }
-  trunk.count = crown.count = n; scene.add(trunk, crown);
-  // the fence around the east field, with a gate that opens when the field is bought
-  const fence = group(); W_FENCE = fence; for (let z = -12; z <= 13; z += 1.2){ part(fence, GEO.box, 0xa8743f, 12, .45, z, .1, .9, .1); part(fence, GEO.box, 0xc58c4e, 12, .6, z + .6, .06, .1, 1.2); } bake(fence);
+  flutter = scenery(scene, touch);
+  // the fence across the east field comes down when the field is bought
+  const fence = group(); W_FENCE = fence;
+  for (let z = -16.4; z <= 13.2; z += 1.85){ part(fence, GEO.box, 0xb98452, 12, .48, z, .17, .98, .17); if (z < 12) for (const y of [.42, .76]) part(fence, GEO.box, 0xd6a36c, 12, y, z + .92, .07, .11, 1.85); } bake(fence);
 }
 
 /* ================= World objects ================= */
 const W = { folk: [], coops: [], helpers: [], fly: [], loose: null, field: [], bakery: null, stall: null, pads: new Map() };
 function coopBuild(id){
   const [x, z] = COOPS[id], g = group(x, z);
-  // little red house, a fenced run, and the egg tray at the front
-  part(g, GEO.box, 0xc2412f, -1.2, .8, 0, 2, 1.6, 2.4); part(g, GEO.prism, 0x7d2519, -1.2, 1.95, 0, 2.3, .8, 1.5);
-  part(g, GEO.box, 0xf5ead6, -.19, .6, 0, .05, .9, .7); part(g, GEO.box, 0x3a2412, -.17, .45, 0, .04, .6, .45);
-  for (let k = 0; k < 9; k++){ const a = k / 8; part(g, GEO.box, 0xe9dcc2, .2 + a * 2.6, .32, -1.4, .06, .64, .06); part(g, GEO.box, 0xe9dcc2, .2 + a * 2.6, .32, 1.4, .06, .64, .06); }
-  for (let k = 0; k < 6; k++){ const a = k / 5; part(g, GEO.box, 0xe9dcc2, 2.8, .32, -1.4 + a * 2.8, .06, .64, .06); }
-  part(g, GEO.box, 0xe9dcc2, 1.5, .55, -1.4, 2.6, .05, .05); part(g, GEO.box, 0xe9dcc2, 1.5, .55, 1.4, 2.6, .05, .05); part(g, GEO.box, 0xe9dcc2, 2.8, .55, 0, .05, .05, 2.8);
-  const tray = new THREE.Group(); tray.position.set(1.2, 0, 2.5); g.add(tray);
-  part(tray, GEO.box, 0x9a6232, 0, .12, 0, 1.6, .24, 1);
-  bake(g); const eggs = new THREE.Group(); eggs.position.y = .24; tray.add(eggs);
+  const tray = new THREE.Group(); tray.position.set(1.2, 0, 2.5); g.add(tray); ART.coop(g, tray, id !== 'coop1');
+  bake(g); bake(tray); const eggs = new THREE.Group(); eggs.position.y = .24; tray.add(eggs);
   const hens = [];
   const c = { id, x, z, g, eggs, hens, pile: Math.min(COOP_MAX, save.piles[id] || 0), t: 0, tray: [x + 1.2, z + 2.5], shown: -1 };
   W.coops.push(c); setHens(c); return c;
@@ -233,71 +175,52 @@ function showPile(group, n, kind, cols = 4, max = 20){
 }
 function stallBuild(){
   const [x, z] = STALL, g = group(x, z);
-  part(g, GEO.box, 0x9a6232, 0, .5, -.6, 2.8, 1, 1); for (const s of [-1, 1]) part(g, GEO.box, 0x7a4a22, s * 1.3, 1.2, -.9, .12, 2.4, .12);
-  for (let k = 0; k < 6; k++) part(g, GEO.box, k % 2 ? 0xffffff : 0xe0352b, -1.25 + k * .5, 2.4, -.5, .5, .08, 1.5, -.25, 0, 0);
-  const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.2, .5), new THREE.MeshBasicMaterial({ map: textTex('MARKET', 512, 116), transparent: true })); sign.position.set(0, 1.55, -.05); g.add(sign);
+  ART.stall(g);
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.2, .5), new THREE.MeshBasicMaterial({ map: textTex('MARKET', 512, 116), transparent: true })); sign.position.set(0, .5, -.06); g.add(sign);
   bake(g); const basket = new THREE.Group(); basket.position.set(0, 1, -.6); g.add(basket);
   W.stall = { x, z, g, basket, zone: [x, z + 1.4] };
 }
 function bakeryBuild(){
   const [x, z] = BAKERY, g = group(x, z);
-  part(g, GEO.box, 0xf3e3c3, 0, 1.2, -1, 4, 2.4, 3); part(g, GEO.prism, 0xc0563a, 0, 2.9, -1, 4.4, 1, 1.9);
-  part(g, GEO.box, 0x8f5a2c, 1.3, 3.3, -1.6, .5, 1.2, .5); part(g, GEO.box, 0x6b3f1c, 0, .75, .52, .9, 1.5, .05); part(g, GEO.box, 0xffd66b, -1.3, 1.4, .52, .7, .6, .04);
-  const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.4, .55), new THREE.MeshBasicMaterial({ map: textTex('BAKERY', 512, 116, '#c0563a'), transparent: true })); sign.position.set(0, 2.05, .53); g.add(sign);
+  ART.bakery(g);
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.4, .55), new THREE.MeshBasicMaterial({ map: textTex('BAKERY', 512, 116, '#c0563a'), transparent: true })); sign.position.set(0, 2.02, .62); g.add(sign);
   const inEgg = new THREE.Group(), inWheat = new THREE.Group(), out = new THREE.Group();
-  part(g, GEO.box, 0x9a6232, -2.6, .2, 1.4, 1.3, .4, 1); inEgg.position.set(-2.6, .4, 1.4); g.add(inEgg);
-  part(g, GEO.box, 0x9a6232, -2.6, .2, -.6, 1.3, .4, 1); inWheat.position.set(-2.6, .4, -.6); g.add(inWheat);
-  part(g, GEO.box, 0x9a6232, 2.7, .2, 1.4, 1.3, .4, 1); out.position.set(2.7, .4, 1.4); g.add(out);
+  inEgg.position.set(-2.6, .4, 1.4); g.add(inEgg);
+  inWheat.position.set(-2.6, .4, -.6); g.add(inWheat);
+  out.position.set(2.7, .4, 1.4); g.add(out);
   bake(g); W.bakery = { x, z, g, inEgg, inWheat, out, eggs: save.piles.bEgg || 0, wheat: save.piles.bWheat || 0, cakes: save.piles.cakes || 0, t: 0,
     dropZone: [x - 2.6, z + .4], cakeZone: [x + 2.7, z + 1.4] };
 }
+let crops = null, sprout = null;
 function fieldBuild(F){
   for (let i = 0; i < F.cols; i++) for (let j = 0; j < F.rows; j++){
     const x = F.x0 + i * 2.2, z = F.z0 + j * 2.2, g = group(x, z);
-    const soil = new THREE.Mesh(GEO.box, mat(0x8a5a2e, 1)); soil.scale.set(1.9, .12, 1.9); soil.position.y = .06; soil.receiveShadow = true; g.add(soil);
-    const stalks = new THREE.Group(); g.add(stalks);
-    for (let k = 0; k < 9; k++){ const s = new THREE.Mesh(GEO.cone5, mat(0xe9b949)); s.castShadow = true; s.position.set((k % 3 - 1) * .55 + (Math.random() - .5) * .2, .45, (Math.floor(k / 3) - 1) * .55 + (Math.random() - .5) * .2); s.scale.set(.14, .8, .14); stalks.add(s); }
-    { const all = new THREE.Mesh(bakeGeo(stalks.children), mat(0xe9b949)); all.castShadow = true; while (stalks.children.length) stalks.remove(stalks.children[0]); stalks.add(all); }
+    soil(g); const stalks = new THREE.Group(); g.add(stalks); crops = crops || cropGeos(); sprout = sprout || sproutGeo();
+    { const all = new THREE.Mesh(crops[(i * 2 + j) % 3], cropMats[0]); all.castShadow = true; all.position.y = .12; all.userData.ripe = all.geometry; all.rotation.y = (i + j) % 2 * Math.PI; stalks.add(all); }
     W.field.push({ x, z, g, stalks, grow: 1 });
   }
 }
 function orchardBuild(){
   W.trees = TREES.map(([x, z], i) => {
-    const g = group(x, z); part(g, GEO.cyl6, 0x7a4a22, 0, .5, 0, .16, 1, .16);
-    const crown = part(g, GEO.ico1, 0, 0, 1.35, 0, .95, .75, .95, 0, 0, 0, { mat: new THREE.MeshStandardMaterial({ color: [0x4fa040, 0x5cb04a][i % 2], roughness: .8, flatShading: true, transparent: true }) });
-    const fruit = []; for (let k = 0; k < 3; k++){ const a = .45 + k * 1.12, m = itemMesh('apple');     /* on the side the camera sees */ m.position.set(Math.cos(a) * .85, 1.15, Math.sin(a) * .85); m.scale.setScalar(1.5); g.add(m); fruit.push(m); }
+    const g = group(x, z), crown = orchardTree(g, i % 2);
+    const fruit = []; for (let k = 0; k < 3; k++){ const a = .45 + k * 1.12, m = itemMesh('apple');     /* on the side the camera sees */ m.position.set(Math.cos(a) * .8, 1.12 + (k % 2) * .22, .2 + Math.sin(a) * .82); m.scale.setScalar(1.6); g.add(m); fruit.push(m); }
     return { x, z, g, crown, fruit, n: 3, t: 0 };
   });
 }
 function pressBuild(){
   const [x, z] = PRESS, g = group(x, z);
-  part(g, GEO.cyl, 0xa8743f, 0, .6, 0, .8, 1.2, .8); for (const y of [.25, .95]) part(g, GEO.cyl, 0x4a4f57, 0, y, 0, .83, .08, .83);
-  part(g, GEO.box, 0x7a4a22, 0, 1.75, 0, 1.7, .14, .2); for (const k of [-.8, .8]) part(g, GEO.box, 0x7a4a22, k, .9, 0, .14, 1.8, .2);
-  const screw = part(g, GEO.cyl, 0x9aa3ad, 0, 1.5, 0, .12, .7, .12);
+  ART.press(g);
+  const screw = part(g, GEO.cyl, 0x9aa3ad, 0, 1.5, 0, .1, 1, .1);
   const inA = new THREE.Group(), out = new THREE.Group();
-  part(g, GEO.box, 0x9a6232, -1.7, .2, .2, 1.2, .4, 1); inA.position.set(-1.7, .4, .2); g.add(inA);
-  part(g, GEO.box, 0x9a6232, 1.7, .2, .2, 1.2, .4, 1); out.position.set(1.7, .4, .2); g.add(out);
+  inA.position.set(-1.7, .4, .2); g.add(inA);
+  out.position.set(1.7, .4, .2); g.add(out);
   bake(g, [screw]); W.press = { x, z, g, inA, out, screw, apples: Math.min(PRESS_MAX, +save.piles.pApple || 0), juice: Math.min(JUICE_MAX, +save.piles.juice || 0), t: 0, dropZone: [x - 1.7, z + .2], outZone: [x + 1.7, z + .2] };
-}
-function cow(brown){
-  const g = new THREE.Group(), c = brown ? 0xa8693c : 0xfaf6ee, spot = brown ? 0xfaf6ee : 0x3a3230;
-  part(g, GEO.box, c, 0, .72, 0, 1.1, .55, .55); part(g, GEO.box, spot, -.2, .8, .02, .35, .42, .57); part(g, GEO.box, spot, .3, .62, -.02, .25, .3, .57);
-  part(g, GEO.box, c, .72, 1, 0, .4, .38, .36); part(g, GEO.box, 0xf0b6b0, .94, .92, 0, .1, .2, .32);
-  for (const k of [-1, 1]){ part(g, GEO.box, 0x1b120a, .86, 1.08, k * .185, .05, .06, .02, 0, 0, 0, { cast: false }); part(g, GEO.cone5, 0xe9dcc2, .68, 1.24, k * .14, .04, .14, .04); }
-  const legs = [[.4, .18], [.4, -.18], [-.4, .18], [-.4, -.18]].map(([x, z]) => part(g, GEO.box, c, x, .22, z, .14, .45, .14));
-  bake(g, legs);
-  g.userData.walk = t => legs.forEach((l, i) => { l.rotation.z = Math.sin(t * 6 + (i % 3 ? 3 : 0)) * .35; });
-  return g;
 }
 function barnBuild(){
   const [x, z] = BARN, g = group(x, z);
-  part(g, GEO.box, 0x4d7ea8, -1, 1, -.6, 2.8, 2, 2.6); part(g, GEO.prism, 0xf3efe6, -1, 2.4, -.6, 3.1, .8, 1.7); part(g, GEO.box, 0xf5ead6, -1, .75, .72, 1.1, 1.5, .05);
-  for (let k = 0; k <= 8; k++) part(g, GEO.box, 0xe9dcc2, .8 + k * .6, .32, -1.8, .07, .64, .07);
-  for (let k = 0; k <= 5; k++) part(g, GEO.box, 0xe9dcc2, 5.6, .32, -1.8 + k * .6, .07, .64, .07);
-  part(g, GEO.box, 0xe9dcc2, 3.2, .55, -1.8, 4.8, .05, .05); part(g, GEO.box, 0xe9dcc2, 5.6, .55, -.3, .05, .05, 3);
-  const tray = new THREE.Group(); tray.position.set(1.4, 0, 2.2); g.add(tray); part(tray, GEO.box, 0x9a6232, 0, .12, 0, 1.6, .24, 1);
+  const tray = new THREE.Group(); tray.position.set(1.4, 0, 2.2); g.add(tray); ART.barn(g, tray);
   const out = new THREE.Group(); out.position.y = .24; tray.add(out);
-  bake(g); W.barn = { x, z, g, out, cows: [], pile: Math.min(MILK_MAX, +save.piles.milk || 0), t: 0, tray: [x + 1.4, z + 2.2] }; setCows();
+  bake(g); bake(tray); W.barn = { x, z, g, out, cows: [], pile: Math.min(MILK_MAX, +save.piles.milk || 0), t: 0, tray: [x + 1.4, z + 2.2] }; setCows();
 }
 function setCows(){
   const Bn = W.barn; if (!Bn) return;
@@ -308,7 +231,7 @@ function nestSync(){
   const want = save.hatched < BREEDS.length && built('coop2');
   if (want && !save.egg) save.egg = true;
   if (want && !W.nest){
-    const g = group(NEST[0], NEST[1]); part(g, GEO.cyl, 0xb98a4a, 0, .12, 0, .55, .24, .55); part(g, GEO.cyl, 0x8a5f2c, 0, .25, 0, .42, .04, .42);
+    const g = group(NEST[0], NEST[1]); ART.nest(g); bake(g);
     const egg = part(g, GEO.sph, 0xfff1d6, 0, .55, 0, .26, .34, .26); for (let k = 0; k < 5; k++) part(egg, GEO.ico, BREEDS[save.hatched][1], Math.cos(k * 2.4) * .8, (k - 2) * .3, Math.sin(k * 2.4) * .8, .22, .22, .22, 0, 0, 0, { cast: false });
     const label = document.createElement('div'); label.className = 'pad lock'; label.innerHTML = '<b>Mystery egg</b><i>Hatches tomorrow</i>'; $('labels').appendChild(label);
     W.nest = { g, egg, label };
@@ -320,10 +243,8 @@ function breedHens(){ const c = W.coops[0]; c.breeds = c.breeds || 0; while (c.b
 /* ================= The delivery truck: three orders a day ================= */
 const ORDERS_A_DAY = 3;
 function truckBuild(){
-  const g = group(DOCK[0], DOCK[1]);
-  part(g, GEO.box, 0x2f8fe0, 1.1, .75, 0, 1, .9, 1.3); part(g, GEO.box, 0x9cc8ec, 1.35, .97, 0, .56, .38, 1.32); part(g, GEO.box, 0xc8823f, -.5, .5, 0, 2.1, .14, 1.4);
-  for (const k of [-1, 1]) part(g, GEO.box, 0x93541f, -.5, .75, k * .68, 2.1, .4, .06); part(g, GEO.box, 0x93541f, -1.52, .75, 0, .06, .4, 1.4);
-  for (const [x, z] of [[1, .62], [1, -.62], [-1, .62], [-1, -.62]]) part(g, GEO.cyl, 0x262321, x, .28, z, .28, .2, .28, Math.PI / 2, 0, 0);
+  dirt(group(DOCK[0], DOCK[1]), 0, .3, 6.2, 3.8); const g = group(DOCK[0], DOCK[1]);
+  ART.truck(g);
   bake(g); const bed = new THREE.Group(); bed.position.set(-.5, .57, 0); g.add(bed);
   const label = document.createElement('div'); label.className = 'pad order'; label.innerHTML = '<b></b><span></span><i></i>'; $('labels').appendChild(label);
   W.truck = { g, bed, label, x: DOCK[0], mode: 'here', wait: 0, zone: [DOCK[0], DOCK[1] - 1.7] };
@@ -368,7 +289,7 @@ function textTex(text, w = 256, h = 64, bg = '#8f5a2c', fg = '#fff6e2'){
 }
 
 /* ================= Pads: stand on one with coins to build it ================= */
-const padMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .55 }), padFillMat = new THREE.MeshBasicMaterial({ color: 0xffd84d, transparent: true, opacity: .85 });
+const padMat = new THREE.MeshBasicMaterial({ map: padTex(), transparent: true, opacity: .95, depthWrite: false }), padFillMat = new THREE.MeshBasicMaterial({ map: fillTex(), color: 0xffcf3a, transparent: true, opacity: .9, depthWrite: false });
 // an area with a day opens by itself, free, once the player has come back on that many later days
 function padLocked(p){ return !!(p.day && save.day <= p.day); }   // a real true/false: classList.toggle flips on undefined
 function openDays(fresh){
@@ -382,8 +303,8 @@ function padSync(){
     const open = padOpen(p); let v = W.pads.get(p.id);
     if (open && !v){
       const g = group(p.at[0], p.at[1]);
-      const frame = new THREE.Mesh(new THREE.RingGeometry(.9, 1.1, 4, 1).rotateX(-Math.PI / 2).rotateY(Math.PI / 4), padMat); frame.position.y = .03; frame.scale.set(1.25, 1, 1.25); g.add(frame);
-      const fill = new THREE.Mesh(GEO.plane, padFillMat); fill.position.y = .025; fill.scale.set(0, 1, 0); g.add(fill);
+      const frame = new THREE.Mesh(GEO.plane, padMat); frame.position.y = .04; frame.scale.set(2.5, 1, 2.5); g.add(frame);
+      const fill = new THREE.Mesh(GEO.plane, padFillMat); fill.position.y = .05; fill.scale.set(0, 1, 0); g.add(fill);
       const label = document.createElement('div'); label.className = 'pad'; label.innerHTML = `<b></b><span></span><i></i>`; $('labels').appendChild(label);
       label.querySelector('b').textContent = p.name; label.querySelector('span').textContent = p.sub;
       v = { p, g, fill, label, paid: save.piles['pad_' + p.id] || 0, pop: 0 }; W.pads.set(p.id, v); v.pop = .001;
@@ -829,7 +750,7 @@ let shots = null;
 function fitShots(){
   if (shots) return shots; shots = {};
   try {
-    const R2 = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true }); R2.setSize(150, 180); R2.toneMapping = THREE.ACESFilmicToneMapping; R2.toneMappingExposure = 1.05;
+    const R2 = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true }); R2.setSize(150, 180); R2.toneMapping = THREE.NeutralToneMapping; R2.toneMappingExposure = 1;
     const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(24, 150 / 180, .1, 30); sc.add(new THREE.HemisphereLight(0xffffff, 0x9a8a6a, 1.6)); const l = new THREE.DirectionalLight(0xfff1d8, 2.2); l.position.set(3, 5, 4); sc.add(l); cam.position.set(0, 1.8, 5.5); cam.lookAt(0, 1, 0);
     for (const o of OUTFITS){ const g = person(o); sc.add(g); animate(g, { x: 0, z: 0, face: -Math.PI / 2 + .35, v: 0 }, .016); g.userData.eyes.scale.y = 1; R2.render(sc, cam); shots[o.id] = R2.domElement.toDataURL(); sc.remove(g); g.traverse(m => m.geometry && m.geometry.dispose()); }
     R2.dispose(); R2.forceContextLoss && R2.forceContextLoss();
@@ -860,9 +781,8 @@ function updateGoal(force){
   el.querySelector('.gc').textContent = fmt(Math.min(save.coins, left)) + ' / ' + fmt(left);
   el.querySelector('i').style.width = Math.min(100, 100 * save.coins / Math.max(1, left)) + '%';
 }
-const arrow = (() => { const g = new THREE.Group(); const m = new THREE.MeshBasicMaterial({ color: 0xffd84d, transparent: true, opacity: .9 });
-  const head = new THREE.Mesh(new THREE.ConeGeometry(.32, .6, 3).rotateX(Math.PI / 2).rotateY(Math.PI / 2), m); head.position.x = 1.6; g.add(head);
-  const tail = new THREE.Mesh(GEO.box, m); tail.scale.set(.7, .06, .18); tail.position.x = 1.05; g.add(tail); g.position.y = .08; scene.add(g); return g; })();
+const arrow = (() => { const g = new THREE.Group(), S = new THREE.Shape([[1.95, 0], [1.3, .52], [1.3, .2], [.75, .2], [.75, -.2], [1.3, -.2], [1.3, -.52]].map(p => new THREE.Vector2(p[0], p[1]))), geo = new THREE.ExtrudeGeometry(S, { depth: .07, bevelEnabled: true, bevelSize: .05, bevelThickness: .03, bevelSegments: 2 }).rotateX(-Math.PI / 2);
+  const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xffc21f, roughness: .5, emissive: 0xffa800, emissiveIntensity: .35 })); m.castShadow = true; g.add(m); g.position.y = .12; scene.add(g); return g; })();
 function guide(){
   // point at the next thing worth doing: an affordable pad, else where the money is
   const v = nextPad(), me = [player.x, player.z]; let to = null;
@@ -871,16 +791,25 @@ function guide(){
   else if (player.carry.length >= cap() || (player.carry.length && !W.coops.some(c => c.pile > 0))) to = W.stall.zone;
   else { const c = bestCoop(); if (c && !W.helpers.some(h => h.id === 'helper1') ) to = c.tray; else if (v) to = v.p.at; }
   if (!to || near(me, to, 2.2)){ arrow.visible = false; return; }
-  arrow.visible = true; arrow.position.set(player.x, .08, player.z); arrow.rotation.y = Math.atan2(-(to[1] - player.z), to[0] - player.x);
-  arrow.children.forEach(m => m.material.opacity = .55 + Math.sin(performance.now() / 180) * .3);
+  arrow.visible = true; arrow.position.set(player.x, .14, player.z); arrow.rotation.y = Math.atan2(-(to[1] - player.z), to[0] - player.x);
+  arrow.children[0].position.x = Math.sin(performance.now() / 170) * .12;
 }
 
 /* ================= Drawing ================= */
 const look = { x: 0, z: 0 }, camPos = new THREE.Vector3(0, 12.5, 13); let camZoom = 1;
-let hudH = 96;
+let hudH = 96, detail = 0;     // detail: 0 full, 1 and 2 are for devices that cannot keep up
+// watches how long frames really take; two slow spells in a row and the picture gets a little simpler
+const pace = { n: 0, sum: 0, slow: 0 };
+function watchPace(ms){
+  if (detail > 1 || ms > 250 || document.hidden) return; pace.sum += ms; if (++pace.n < 90) return;
+  const avg = pace.sum / pace.n; pace.n = pace.sum = 0; pace.slow = avg > 25 ? pace.slow + 1 : 0; if (pace.slow > 1){ pace.slow = 0; setDetail(detail + 1); }
+}
+function setDetail(k){
+  detail = k; if (k > 0){ sun.shadow.mapSize.set(k > 1 ? 512 : 1024, k > 1 ? 512 : 1024); if (sun.shadow.map){ sun.shadow.map.dispose(); sun.shadow.map = null; } } flutter.thin([1, .55, .25][k]); resize();
+}
 function resize(){
   hudH = Math.round($('hud').getBoundingClientRect().bottom); document.documentElement.style.setProperty('--hud', hudH + 'px');
-  const w = innerWidth, h = innerHeight; renderer.setPixelRatio(Math.min(devicePixelRatio || 1, touch ? 1.6 : 2)); renderer.setSize(w, h, false);
+  const w = innerWidth, h = innerHeight; renderer.setPixelRatio(Math.min(devicePixelRatio || 1, touch ? 1.6 : 2) * [1, .8, .65][detail]); renderer.setSize(w, h, false);
   camera.aspect = w / h; camera.updateProjectionMatrix();
   camZoom = w < h ? clamp(h / w * .78, 1, 1.75) : 1;          // portrait phones see more of the farm
 }
@@ -892,7 +821,7 @@ function draw(now, dt){
   look.x += (player.vx * .28 - look.x) * Math.min(1, dt * 2.5); look.z += (player.vz * .28 - look.z) * Math.min(1, dt * 2.5);
   camPos.lerp(new THREE.Vector3(tx + look.x, 12.5 * Z, tz + look.z + 11 * Z), Math.min(1, dt * 6));
   camera.position.copy(camPos); camera.lookAt(camPos.x, 0, camPos.z - 11 * Z);
-  sun.position.set(tx + 12, 30, tz + 8); sun.target.position.set(tx, 0, tz);
+  sun.position.set(tx + 15, 26, tz + 11); sun.target.position.set(tx, 0, tz);
   // player and helpers
   for (const who of [player, ...W.helpers, ...W.folk]){
     const v = who === player ? player.v || 0 : who.moving ? who.speed : 0, a = { x: who.x, z: who.z, face: who.face, v, carrying: who.carry.length > 0 };
@@ -906,7 +835,7 @@ function draw(now, dt){
     for (const hn of c.hens){ const u = hn.userData; if (Math.hypot(hn.position.x - u.tx, hn.position.z - u.tz) < .1 || Math.random() < dt * .2){ u.tx = .5 + Math.random() * 2.1; u.tz = -1.1 + Math.random() * 2.2; }
       const dx = u.tx - hn.position.x, dz = u.tz - hn.position.z, d = Math.hypot(dx, dz); if (d > .05){ hn.position.x += dx / d * Math.min(d, dt * .8); hn.position.z += dz / d * Math.min(d, dt * .8); hn.rotation.y = Math.atan2(-dz, dx); u.walk(now + hn.id); } }
   }
-  for (const f of W.field){ const s = f.grow >= 1 ? 1 : f.grow * .7; f.stalks.scale.set(1, Math.max(.05, s), 1); f.stalks.children.forEach(m => m.material = mat(f.grow >= 1 ? 0xe9b949 : 0x8fcf4a)); }
+  for (const f of W.field){ const ripe = f.grow >= 1, m = f.stalks.children[0], s = ripe ? 1 : .4 + f.grow * .9; f.stalks.scale.set(ripe ? 1 : .6 + f.grow * .4, s, 1); m.geometry = ripe ? m.userData.ripe : sprout; m.material = cropMats[ripe ? 0 : 1]; }
   if (W.bakery){ const B = W.bakery; showPile(B.inEgg, B.eggs, 'egg', 3, 12); showPile(B.inWheat, B.wheat, 'wheat', 3, 12); showPile(B.out, B.cakes, 'cake', 3, 18); }
   if (W.trees) for (const t of W.trees){ t.fruit.forEach((m, i) => { m.visible = i < t.n; });
     const hides = Math.abs(player.x - t.x) < 1.4 && t.z - player.z > 0 && t.z - player.z < 2.4, o = t.crown.material; o.opacity += ((hides ? .35 : 1) - o.opacity) * Math.min(1, dt * 8); }
@@ -914,15 +843,15 @@ function draw(now, dt){
   if (W.barn){ showPile(W.barn.out, W.barn.pile, 'milk', 5, 20); wander(W.barn.cows, 1.4, 5.1, -1.3, .8, dt, .45, now); }
   if (W.coops[0].pets) wander(W.coops[0].pets, .5, 2.6, -1.1, 1.1, dt, .8, now);
   if (W.nest){ const N = W.nest, w = Math.max(0, Math.sin(now * 1.1)) ** 8; N.egg.rotation.z = Math.sin(now * 30) * .16 * w; place(N.label, NEST[0], .2, NEST[1] + .8, near([player.x, player.z], NEST, 6)); }
-  if (W.truck){ const K = W.truck, c = save.orders.cur, L = K.label; K.g.position.x = K.x; K.g.position.y = K.mode === 'leaving' || K.mode === 'coming' ? Math.abs(Math.sin(now * 16)) * .04 : 0; K.g.rotation.y = K.mode === 'coming' ? Math.PI : 0;
+  if (W.truck){ const K = W.truck, c = save.orders.cur, L = K.label; K.g.position.x = K.x; { const q = clamp((K.x - 10.5) / 5.5, 0, 1); K.g.position.z = DOCK[1] + 4.1 * q * q * (3 - 2 * q); } K.g.position.y = K.mode === 'leaving' || K.mode === 'coming' ? Math.abs(Math.sin(now * 16)) * .04 : 0; K.g.rotation.y = (K.mode === 'coming' ? Math.PI : 0) - (K.x > 10.5 && K.x < 16 ? Math.sin((K.x - 10.5) / 5.5 * Math.PI) * .75 : 0);
     if (K.mode === 'here') showPile(K.bed, c ? c.got : 0, c ? c.kind : 'egg', 6, 24); else if (K.mode === 'coming') showPile(K.bed, 0, 'egg');
     place(L, K.x, 0, DOCK[1] + 1, K.mode === 'here' && !!c); if (c){ const tx = `${c.got} / ${c.n} ${ITEMS[c.kind].name}${c.kind === 'wheat' || c.kind === 'milk' || c.kind === 'juice' ? '' : 's'}`; if (L.dataset.k !== tx){ L.dataset.k = tx; L.querySelector('b').textContent = 'Order ' + (save.orders.done + 1) + ' of ' + ORDERS_A_DAY; L.querySelector('span').textContent = tx; L.querySelector('i').textContent = fmt(c.pay); } } }
   // pads: fill, bob, labels
   for (const [, v] of W.pads){
-    const k = v.paid / v.p.cost; v.fill.scale.set(2.2 * Math.sqrt(k), 1, 2.2 * Math.sqrt(k));
-    v.g.children[0].rotation.y = now * .4;
+    const k = v.paid / v.p.cost; v.fill.scale.set(2.05 * Math.sqrt(k), 1, 2.05 * Math.sqrt(k));
+    { const q = 2.5 + (save.coins >= v.p.cost - v.paid && !padLocked(v.p) ? Math.sin(now * 4) * .14 : 0); v.g.children[0].scale.set(q, 1, q); }
     const s = toScreen(v.p.at[0], .3, v.p.at[1] + 1.3), L = v.label;
-    L.style.transform = `translate(${s.x}px,${s.y}px) translate(-50%,0)`; L.style.display = s.behind ? 'none' : '';
+    L.style.transform = `translate(${s.x}px,${s.y}px) translate(-50%,0)`; L.style.display = s.behind ? 'none' : ''; L.style.opacity = s.y < hudH - 26 ? 0 : 1;      // never half-hidden behind the bar at the top
     const left = v.p.cost - v.paid, lk = padLocked(v.p); L.querySelector('i').textContent = lk ? 'Free tomorrow' : fmt(left); L.classList.toggle('can', save.coins > 0 && !lk); L.classList.toggle('lock', lk);
   }
   for (const p of pops){ p.t += dt; const k = Math.min(1, p.t / .55); p.g.scale.setScalar(k < 1 ? 1 + Math.sin(k * Math.PI) * .25 - (1 - k) * .9 : 1); }
@@ -938,10 +867,10 @@ function draw(now, dt){
   guide();
   $('coins').textContent = fmt(save.coins); if (coinBump > 0){ coinBump = Math.max(0, coinBump - dt * 4); $('coinbox').style.transform = `scale(${1 + coinBump * .18})`; }
   updateGoal();
-  renderer.render(scene, camera);
+  wind.value = now % 3600; flutter(now); renderer.render(scene, camera);
 }
 // a DOM label at a point in the world
-function place(el, x, y, z, on){ const s = toScreen(x, y, z); el.style.display = on && !s.behind ? '' : 'none'; if (on) el.style.transform = `translate(${s.x}px,${s.y}px) translate(-50%,0)`; }
+function place(el, x, y, z, on){ const s = toScreen(x, y, z); el.style.display = on && !s.behind ? '' : 'none'; if (on) el.style.transform = `translate(${s.x}px,${s.y}px) translate(-50%,0)`; el.style.opacity = s.y < hudH - 26 ? 0 : 1; }
 function wander(list, x0, x1, z0, z1, dt, v, now){
   for (const m of list){ const u = m.userData; let dx = u.tx - m.position.x, dz = u.tz - m.position.z, d = Math.hypot(dx, dz);
     if (d < .1){ if (Math.random() < dt * .4){ u.tx = x0 + Math.random() * (x1 - x0); u.tz = z0 + Math.random() * (z1 - z0); } continue; }
@@ -1023,7 +952,7 @@ function syncPiles(){ if (W.press){ save.piles.pApple = W.press.apples; save.pil
 let last = performance.now();
 function frame(t){
   requestAnimationFrame(frame);
-  const dt = Math.min(.05, Math.max(0, (t - last) / 1000)); last = t;
+  if (t > last) watchPace(t - last); const dt = Math.min(.05, Math.max(0, (t - last) / 1000)); last = t;
   try { if (!document.querySelector('.screen.on')) step(dt); draw(t / 1000, dt); } catch(err){ if (!frame.err){ frame.err = 1; console.error('Coop Valley frame error', err); } }
 }
 function boot(){
@@ -1044,6 +973,6 @@ document.addEventListener('visibilitychange', () => { if (document.hidden){ sync
 Portal.loadSave(SAVE_KEY).then(s => { save = parse(s); boot(); });
 
 if (DEBUG) window.__cv = {
-  get save(){ return save; }, W, player, PADS, input, step, cap, speed, built, padOpen, nextPad, layRate, awayEarnings, newDay, tomorrowList, X, treat, BREEDS, sellMult, startEvent, OUTFITS, fitOpen, wear, drops, calls: () => renderer.info.render.calls, tris: () => renderer.info.render.triangles, set evIn(v){ evIn = v; },
+  get save(){ return save; }, W, player, PADS, input, step, cap, speed, built, padOpen, nextPad, layRate, awayEarnings, newDay, tomorrowList, X, treat, BREEDS, sellMult, startEvent, OUTFITS, fitOpen, wear, drops, setDetail, watchPace, get detail(){ return detail; }, calls: () => renderer.info.render.calls, tris: () => renderer.info.render.triangles, set evIn(v){ evIn = v; },
   setView(w, h){ camera.aspect = w / h; camera.updateProjectionMatrix(); },
 };
