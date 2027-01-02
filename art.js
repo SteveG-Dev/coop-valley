@@ -252,6 +252,16 @@ export const ART = {
     part(g, GEO.cyl, 0x9aa6b2, 2.2, .07, -.9, .34, .12, .22); part(g, GEO.cyl, 0xe9c25e, 2.2, .12, -.9, .29, .04, .17); part(g, GEO.cyl, 0xefc95f, 2.95, .33, 2.35, .32, .62, .32, Math.PI / 2, 0, .4); part(g, GEO.cyl, 0xd9a93a, 2.95, .33, 2.35, .33, .08, .33, Math.PI / 2, 0, .4);
     crate(tray, 0, 0, 1.66, 1.04); contact(tray, 0, 0, 2.3, 1.7);
   },
+  // better feed: sacks of corn and a full trough; then a feed silo behind every coop
+  feed1(g){ for (const [x, z, r] of [[-.15, 2.35, .2], [-.5, 2.1, -.3]]){ part(g, GEO.cap, 0xe8cfa0, x, .26, z, .2, .2, .16, 0, r, .08); part(g, GEO.sph, 0xffcf3a, x, .5, z, .14, .07, .12); } part(g, GEO.box, WOOD, 1.5, .14, -1.08, 1.5, .2, .34); part(g, GEO.box, 0xffcf3a, 1.5, .22, -1.08, 1.38, .08, .24); },
+  feed2(g){ const c = 0xdfe7ee; for (let k = 0; k < 5; k++) part(g, GEO.cyl, k % 2 ? c : 0xcbd6e0, -1.2, .45 + k * .62, -1.8, .46, .62, .46); part(g, GEO.cone, 0xe0503f, -1.2, 3.52, -1.8, .56, .55, .56); part(g, GEO.sph, 0xffc93a, -1.2, 3.84, -1.8, .1, .1, .1); part(g, GEO.cyl, 0xffc93a, -1.2, 3.1, -1.8, .475, .12, .475); },
+  // the market grows with its level: flags, a sign, a golden trim, a star
+  market(g, n){
+    if (n > 0) for (const x of [-1.5, 1.5]){ part(g, GEO.cyl6, DARK, x, 3.05, -1.05, .035, 1, .035); part(g, GEO.cone5, 0xffc93a, x + .3, 3.38, -1.05, .17, .6, .03, 0, 0, -Math.PI / 2); part(g, GEO.sph, 0xffc93a, x, 3.58, -1.05, .07, .07, .07); }
+    if (n > 1){ part(g, GEO.cyl, WOOD, 0, 3.1, -.85, .58, .12, .58, Math.PI / 2 - .35, 0, 0); part(g, GEO.cyl, 0xfff3dc, 0, 3.12, -.8, .48, .12, .48, Math.PI / 2 - .35, 0, 0); part(g, GEO.sph, 0xffcf3a, 0, 3.12, -.72, .2, .26, .1, -.35, 0, 0); }
+    if (n > 2){ part(g, GEO.box, 0xffc93a, 0, 2.76, -1.25, 3.3, .1, .14); for (const x of [-1.62, 1.62]) part(g, GEO.box, 0xffc93a, x, 2.52, -.42, .08, .1, 1.78, .3, 0, 0); }
+    if (n > 3) for (let k = 0; k < 5; k++){ const a = k / 5 * TAU + Math.PI / 2; part(g, GEO.cone5, 0xffd94a, Math.cos(a) * .25, 3.95 + Math.sin(a) * .25, -1, .15, .42, .07, 0, 0, a - Math.PI / 2); }
+  },
   stall(g){
     contact(g, 0, -.55, 3.9, 2.2); part(g, GEO.box, WOOD, 0, .47, -.6, 2.7, .9, .95); for (let k = 0; k < 9; k++) part(g, GEO.box, shade(WOOD2, .94 + (k * 5 % 3) * .06), -1.22 + k * .305, .45, -.11, .285, .86, .07);
     part(g, GEO.box, 0xe2b273, 0, .95, -.55, 3, .11, 1.18); for (const s of [-1, 1]) for (const q of [-1.05, .05]) part(g, GEO.box, DARK, s * 1.35, q > 0 ? 1.15 : 1.35, -.5 + q * .7 - .15, .12, q > 0 ? 2.2 : 2.65, .12);

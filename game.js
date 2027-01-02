@@ -4,6 +4,7 @@
 import * as THREE from './three.module.min.js';
 import { person, animate, swayStack, OUTFITS } from './people.js';
 import { GEO, mat, part, bake, bakeGeo, bakedMat, wind, dirt, scenery, ART, chicken, cow, cropGeos, sproutGeo, cropMats, soil, orchardTree, padTex, fillTex } from './art.js';
+import { createMusic, createLight, DAY_SECS } from './mood.js';
 import { createExtras, repairExtras, JETTY } from './extras.js';
 
 const Portal = window.Portal;
@@ -112,12 +113,14 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xbfe6f5);
 scene.fog = new THREE.Fog(0xbfe6f5, 34, 95);
 const camera = new THREE.PerspectiveCamera(38, 1, .5, 400);
-scene.add(new THREE.HemisphereLight(0xdcecff, 0x9fb268, 1.55));
+const hemi = new THREE.HemisphereLight(0xdcecff, 0x9fb268, 1.55); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffe9c4, 2.5);
 sun.castShadow = true; sun.shadow.mapSize.set(touch ? 1024 : 2048, touch ? 1024 : 2048);
 Object.assign(sun.shadow.camera, { left: -25, right: 25, top: 25, bottom: -25, near: 1, far: 90 });
 sun.shadow.bias = -.0004; sun.shadow.normalBias = .03;
 scene.add(sun, sun.target);
+
+const light = createLight(scene, sun, hemi), music = createMusic(); let clock = .1;      // clock: 0 to 1 through a farm day
 
 /* ================= Model kit (shapes, ground and buildings are in art.js) ================= */
 function group(x = 0, z = 0){ const g = new THREE.Group(); g.position.set(x, 0, z); scene.add(g); return g; }
@@ -156,8 +159,12 @@ function coopBuild(id){
   bake(g); bake(tray); const eggs = new THREE.Group(); eggs.position.y = .24; tray.add(eggs);
   const hens = [];
   const c = { id, x, z, g, eggs, hens, pile: Math.min(COOP_MAX, save.piles[id] || 0), t: 0, tray: [x + 1.2, z + 2.5], shown: -1 };
-  W.coops.push(c); setHens(c); return c;
+  W.coops.push(c); setHens(c); dressCoop(c); return c;
 }
+function dressCoop(c){ for (const id of ['feed1', 'feed2']) if (built(id) && !c[id]){ const d = c[id] = new THREE.Group(); c.g.add(d); ART[id](d); bake(d); } }
+let frameNo = 0;
+const duskSpots = () => [[STALL[0], STALL[1] + 1, 3.2], ...W.coops.map(c => [c.x - 1.2, c.z + 1.8, 2]), ...(W.bakery ? [[BAKERY[0], BAKERY[1] + 1.3, 3.6]] : []), ...(W.barn ? [[BARN[0] - 1, BARN[1] + 1.4, 2.4]] : []), ...(save.decor && save.decor.includes('lamps') ? [[-12.4, 5.9, 2.8], [-3.4, 5.9, 2.8], [1.7, -2.4, 2.8], [-3.4, -7.4, 2.8], [-8.9, 2.1, 2.8]] : [])];
+function dressStall(){ const S = W.stall, n = [1, 3, 6, 10].filter(k => save.market >= k).length; if (S.dress === n) return; S.dress = n; if (S.extra) S.g.remove(S.extra); S.extra = new THREE.Group(); S.g.add(S.extra); ART.market(S.extra, n); bake(S.extra, [], 0); }
 function hensPerCoop(){ return 3 + (built('feed1') ? 1 : 0) + (built('feed2') ? 1 : 0); }
 function setHens(c){
   while (c.hens.length < hensPerCoop()){ const h = chicken(); h.position.set(.6 + Math.random() * 2, 0, -1 + Math.random() * 2); h.userData.tx = h.position.x; h.userData.tz = h.position.z; c.g.add(h); c.hens.push(h); }
@@ -179,7 +186,7 @@ function stallBuild(){
   ART.stall(g);
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.2, .5), new THREE.MeshBasicMaterial({ map: textTex('MARKET', 512, 116), transparent: true })); sign.position.set(0, .5, -.06); g.add(sign);
   bake(g); const basket = new THREE.Group(); basket.position.set(0, 1, -.6); g.add(basket);
-  W.stall = { x, z, g, basket, zone: [x, z + 1.4] };
+  W.stall = { x, z, g, basket, zone: [x, z + 1.4] }; dressStall();
 }
 function bakeryBuild(){
   const [x, z] = BAKERY, g = group(x, z);
@@ -314,7 +321,7 @@ function padSync(){
 }
 function applyBuilt(id, fresh){
   if (COOPS[id]) { const c = coopBuild(id); if (fresh) popIn(c.g); }
-  if (id === 'feed1' || id === 'feed2') W.coops.forEach(setHens);
+  if (id === 'feed1' || id === 'feed2') W.coops.forEach(c => { setHens(c); dressCoop(c); });
   if (id === 'orchard'){ orchardBuild(); if (fresh) W.trees.forEach(t => popIn(t.g)); }
   if (id === 'press'){ pressBuild(); if (fresh) popIn(W.press.g); }
   if (id === 'meadow'){ barnBuild(); if (fresh) popIn(W.barn.g); }
@@ -375,7 +382,7 @@ function firstInput(){ Sound.init(); if (!started){ started = true; hideHint(); 
 const Sound = (() => {
   let A = null, out = null;
   const ok = () => A && out && !save.muted;
-  function init(){ if (A){ if (A.state !== 'running' && !Portal.audioBlocked()) A.resume(); return; } try { A = new (window.AudioContext || window.webkitAudioContext)(); out = A.createGain(); out.gain.value = save.muted ? 0 : .5; out.connect(A.destination); } catch(e){ A = null; } }
+  function init(){ if (A){ if (A.state !== 'running' && !Portal.audioBlocked()) A.resume(); return; } try { A = new (window.AudioContext || window.webkitAudioContext)(); out = A.createGain(); out.gain.value = save.muted ? 0 : .5; out.connect(A.destination); music.start(A, out); } catch(e){ A = null; } }
   function tone(f, type, v, dur, delay = 0, slide = 1){ const t = A.currentTime + delay, o = A.createOscillator(), g = A.createGain(); o.type = type; o.frequency.setValueAtTime(f, t); if (slide !== 1) o.frequency.exponentialRampToValueAtTime(f * slide, t + dur); g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(v, t + .01); g.gain.exponentialRampToValueAtTime(.0001, t + dur); o.connect(g).connect(out); o.start(t); o.stop(t + dur + .02); }
   return {
     init, setMuted(m){ if (out) out.gain.value = m ? 0 : .5; },
@@ -440,7 +447,7 @@ function step(dt){
   if (X.busy() && X.dash && X.dash.ready > 0) input.x = input.z = 0;
   const grip = 1 - Math.exp(-dt * (input.x || input.z ? 11 : 15)); player.vx = lerp(player.vx, input.x * sp, grip); player.vz = lerp(player.vz, input.z * sp, grip);
   player.x = clamp(player.x + player.vx * dt, -22, 31); player.z = clamp(player.z + player.vz * dt, -16, 15);
-  for (const b of solids()){ const dx = player.x - b[0], dz = player.z - b[1]; if (Math.abs(dx) < b[2] && Math.abs(dz) < b[3]){ if (b[2] - Math.abs(dx) < b[3] - Math.abs(dz)){ player.x = b[0] + Math.sign(dx || 1) * b[2]; if (Math.abs(input.x) > .5 && Math.abs(input.z) < .45 && input.x * dx < 0) player.z += Math.sign(dz || 1) * sp * .6 * dt; }
+  for (const b of solids()){ const dx = player.x - b[0], dz = player.z - b[1]; if (b[4]){ const q = Math.hypot(dx / b[2], dz / b[3]) || .01; if (q < 1){ player.x = b[0] + dx / q; player.z = b[1] + dz / q; } continue; } if (Math.abs(dx) < b[2] && Math.abs(dz) < b[3]){ if (b[2] - Math.abs(dx) < b[3] - Math.abs(dz)){ player.x = b[0] + Math.sign(dx || 1) * b[2]; if (Math.abs(input.x) > .5 && Math.abs(input.z) < .45 && input.x * dx < 0) player.z += Math.sign(dz || 1) * sp * .6 * dt; }
     else { player.z = b[1] + Math.sign(dz || 1) * b[3]; if (Math.abs(input.z) > .5 && Math.abs(input.x) < .45 && input.z * dz < 0) player.x += Math.sign(dx || 1) * sp * .6 * dt; } } }   // walking straight into something slides you around it
   player.moving = Math.hypot(player.vx, player.vz) > .4; player.t += dt;
   if (player.moving) player.face = Math.atan2(-player.vz, player.vx); player.v = Math.hypot(player.vx, player.vz);
@@ -495,15 +502,15 @@ function step(dt){
   W.fly = W.fly.filter(f => f.t < 1);
   timeSinceSave += dt; if (timeSinceSave > 8){ timeSinceSave = 0; syncPiles(); persist(); }
 }
-function solids(){
+function solids(){   // one box per building: two boxes with a crack between them can trap a player
   const s = [[STALL[0], STALL[1] - .6, 1.6, .7]];
-  for (const c of W.coops) s.push([c.x - 1.2, c.z, 1.2, 1.4], [c.x + 1.5, c.z, 1.45, 1.5]);
-  if (W.press) s.push([PRESS[0], PRESS[1], .95, .8], [PRESS[0] - 1.7, PRESS[1] + .2, .65, .55], [PRESS[0] + 1.7, PRESS[1] + .2, .65, .55]);
-  if (W.barn) s.push([BARN[0] - 1, BARN[1] - .6, 1.6, 1.5], [BARN[0] + 3.2, BARN[1] - .5, 2.6, 1.5]);
+  for (const c of W.coops) { s.push([c.x + .275, c.z, 2.675, 1.5]); if (c.feed2) s.push([c.x - 1.2, c.z - 1.75, .55, .6]); }
+  if (W.press) s.push([PRESS[0], PRESS[1], .95, .8], [PRESS[0] - 1.6, PRESS[1] + .25, .8, .55], [PRESS[0] + 1.6, PRESS[1] + .25, .8, .55]);
+  if (W.barn) s.push([BARN[0] + 1.6, BARN[1] - .55, 4.2, 1.55]);
   if (W.truck && W.truck.mode === 'here') s.push([DOCK[0], DOCK[1], 1.8, .9]);
   if (W.trees) for (const t of W.trees) s.push([t.x, t.z, .3, .3]);
-  s.push(...X.solids); if (W.pond) s.push([23.2, 8.6, 3.2, 3], [23.2, 8.6, 4.1, 1.7]);
-  if (W.bakery) s.push([BAKERY[0], BAKERY[1] - 1, 2.2, 1.7], [BAKERY[0] - 2.6, BAKERY[1] + .4, .75, 1.6], [BAKERY[0] + 2.7, BAKERY[1] + 1.4, .75, .6]);
+  s.push(...X.solids); if (W.pond) s.push([23.2, 8.6, 4.1, 3.05, 'round']);
+  if (W.bakery) s.push([BAKERY[0], BAKERY[1] - 1, 2.2, 1.7], [BAKERY[0] - 2.6, BAKERY[1] + .4, .75, 1.6], [BAKERY[0] + 2.7, BAKERY[1] + 1.35, .75, .65]);
   if (!built('gate2')) s.push([12, .5, .25, 12.5]);
   return s;
 }
@@ -514,7 +521,7 @@ function takeItem(who, kind, from){
 }
 let sale = null;
 function sellOne(who){
-  const rush = W.rush ? 2 : 1, kind = who.carry.pop(), worth = ITEMS[kind].value * sellMult() * rush + save.frac, v = Math.floor(worth + 1e-9); save.frac = Math.max(0, worth - v); W.lastSold = kind;
+  const rush = W.rush ? 2 : 1, kind = who.carry.pop(), worth = ITEMS[kind].value * sellMult() * rush + save.frac, v = Math.floor(worth + 1e-9); save.frac = Math.max(0, worth - v); W.lastSold = kind; if (who === player && W.wish && W.wish.kind === kind) W.wish.got++;
   if (who === player){ if (!sale) sale = { n: 0, sum: 0, t: 0, el: null }; sale.n++; sale.t = 0; }
   const mine = who === player ? sale : null;
   fly(kind, [who.x, who.z], W.stall.zone, () => {
@@ -547,7 +554,7 @@ function dropToBakery(who){
 function buildPad(id){
   const v = W.pads.get(id); delete save.piles['pad_' + id];
   X.bump('built');
-  if (v.p.repeat){ save.market++; v.paid = 0; Sound.build(); buzz([20, 40, 30]); floatText(`Market level ${save.market + 1}!`, v.p.at[0], 2.2, v.p.at[1], 'built'); popIn(W.stall.g); party.burst(v.p.at[0], v.p.at[1]); persist(); updateGoal(true); return; }
+  if (v.p.repeat){ save.market++; dressStall(); v.paid = 0; Sound.build(); buzz([20, 40, 30]); floatText(`Market level ${save.market + 1}!`, v.p.at[0], 2.2, v.p.at[1], 'built'); popIn(W.stall.g); party.burst(v.p.at[0], v.p.at[1]); persist(); updateGoal(true); return; }
   save.built.push(id);
   Sound.build(); buzz([20, 40, 30]); Portal.happytime && Portal.happytime();
   floatText(v.p.name + '!', v.p.at[0], 2.2, v.p.at[1], 'built'); hideHint(); cheer(); party.burst(v.p.at[0], v.p.at[1]);
@@ -701,6 +708,18 @@ function stepDog(dt, me){
   const rest = go(player.moving ? me[0] - Math.cos(player.face) * 1.4 : me[0] + (D.x < me[0] ? -1.25 : 1.25), player.moving ? me[1] + Math.sin(player.face) * 1.4 : me[1] - .1, speed() * 1.25, player.moving ? .5 : .2);
   if (rest && !player.moving){ D.sit = (D.sit || 0) + dt; D.hearts -= dt; if (D.sit > 1.4 && D.hearts <= 0){ D.hearts = 2.2; floatText('\u2665', D.x, 1.4, D.z, 'heart'); X.bump('sit'); } } else D.sit = 0;
 }
+// now and then a customer asks for something special: sell it while they wait for a bonus. Nothing is lost if you don't
+const wishKinds = () => ['egg', built('gate2') && 'wheat', W.trees && 'apple', W.barn && 'milk', W.bakery && 'cake', W.press && 'juice'].filter(Boolean);
+function makeWish(f){
+  const ks = wishKinds(), kind = ks[Math.floor(Math.random() * ks.length)], n = { egg: 6, wheat: 5, apple: 6, milk: 4, cake: 3, juice: 3 }[kind] + Math.floor(Math.random() * 3), label = document.createElement('div');
+  label.className = 'pad wish'; label.innerHTML = '<b></b><span></span>'; label.querySelector('b').textContent = `${n} ${ITEMS[kind].name}${/wheat|milk|juice/.test(kind) ? '' : 's'}, please!`; $('labels').appendChild(label);
+  W.wish = { f, kind, n: Math.min(n, cap()), got: 0, t: 45, label, pay: 0 }; W.wish.pay = Math.max(6, Math.round(W.wish.n * ITEMS[kind].value * sellMult() * .8 + treat() * .25)); first('wish', 'A customer has a wish!');
+}
+function endWish(){ const w = W.wish; if (!w) return; w.label.remove(); w.f.wait = .1; W.wish = null; W.wishIn = 22 + Math.random() * 16; }
+function stepWish(dt){
+  const w = W.wish; W.wishIn = (W.wishIn ?? 6) - dt; if (!w) return; w.t -= dt; if (w.t <= 0 || w.f.gone) return endWish();
+  if (w.got >= w.n){ addCoins(w.pay); floatText('Thank you! +' + fmt(w.pay), w.f.x, 2.9, w.f.z, 'built'); floatText('\u2665', w.f.x, 2.1, w.f.z, 'heart'); party.burst(w.f.x, w.f.z, 18, 1.4); w.f.p.userData.hop = 1; W.lastSold = w.kind; Sound.build(); cheer(); save.wishes = (save.wishes || 0) + 1; endWish(); persist(); }
+}
 const QUEUE = [[2.6, 3.2], [1.7, 4.3], [2.4, 5.6], [.8, 5.3]];
 function stepFolk(dt){
   const want = save.sold < 12 ? 0 : Math.min(QUEUE.length, 1 + (built('helper1') ? 1 : 0) + (built('bakery') ? 1 : 0) + (W.rush ? 1 : 0));
@@ -710,10 +729,11 @@ function stepFolk(dt){
     const p = person({ skin: pickOf([0xf2c199, 0xe8ad82, 0xb77a50, 0x8d5a3b]), hair: pickOf([0x7a4322, 0xc9622a, 0x2b1a14, 0xf0cf6a, 0xbfb6ad]), style: pickOf(['short', 'braids', 'bun', 'long', 'beard']), shirt: pickOf([0x6fb7e8, 0xf08fb0, 0xffce45, 0x9b7fe0, 0xffffff]), pants: pickOf([0x4a5a78, 0x7a5a48, 0x4a8f8c, 0x8c4a5a]), hat: pickOf(['straw', 'ranger', 'none', 'none', 'cap']), band: pickOf([0xe8453a, 0x3a8de0, 0x4fa055]), scarf: null });
     scene.add(p); W.folk.push({ p, slot, x: -25, z: 4.2, carry: [], mode: 'come', wait: 0, speed: 2.7 + Math.random() * .8, face: 0 });
   }
+  stepWish(dt);
   for (const f of W.folk){
     f.moving = false; const q = QUEUE[f.slot];
-    if (f.mode === 'come'){ if (moveTo(f, q[0], q[1], dt)){ f.mode = 'buy'; f.wait = 1.5 + Math.random() * 3; f.face = Math.atan2(-(STALL[1] - f.z), STALL[0] - f.x); } }
-    else if (f.mode === 'buy'){ f.wait -= dt; if (f.wait <= 0){ f.mode = 'go'; f.carry.push(W.lastSold || 'egg'); fly(W.lastSold || 'egg', STALL, [f.x, f.z]); f.p.userData.hop = 1; X.tip(f.x, f.z); } }
+    if (f.mode === 'come'){ if (moveTo(f, q[0], q[1], dt)){ f.mode = 'buy'; f.wait = 1.5 + Math.random() * 3; if (!W.wish && W.wishIn <= 0 && !X.dash) makeWish(f); f.face = Math.atan2(-(STALL[1] - f.z), STALL[0] - f.x); } }
+    else if (f.mode === 'buy'){ if (!W.wish || W.wish.f !== f) f.wait -= dt; if (f.wait <= 0){ f.mode = 'go'; f.carry.push(W.lastSold || 'egg'); fly(W.lastSold || 'egg', STALL, [f.x, f.z]); f.p.userData.hop = 1; X.tip(f.x, f.z); } }
     else if (moveTo(f, -26, 4.8, dt)) f.gone = 1;
   }
   for (const f of W.folk) if (f.gone){ scene.remove(f.p); f.p.traverse(m => m.geometry && m.geometry.dispose()); }
@@ -841,7 +861,7 @@ function draw(now, dt){
   // player and helpers
   for (const who of [player, ...W.helpers, ...W.folk]){
     const v = who === player ? player.v || 0 : who.moving ? who.speed : 0, a = { x: who.x, z: who.z, face: who.face, v, carrying: who.carry.length > 0 };
-    if (animate(who.p, a, dt) && who === player && v > 3) puff(who.x - Math.cos(who.face) * .25, who.z + Math.sin(who.face) * .25, .16);
+    if (animate(who.p, a, dt) && who === player && v > 3 && (save.muted || music.step() || true)) puff(who.x - Math.cos(who.face) * .25, who.z + Math.sin(who.face) * .25, .16);
     showStack(who.p.userData.stack, who.carry); swayStack(who.p, a, dt);
   }
   drawEvents(now, dt); X.draw(now, dt);
@@ -853,6 +873,7 @@ function draw(now, dt){
   }
   for (const f of W.field){ const ripe = f.grow >= 1, m = f.stalks.children[0], s = ripe ? 1 : .4 + f.grow * .9; f.stalks.scale.set(ripe ? 1 : .6 + f.grow * .4, s, 1); m.geometry = ripe ? m.userData.ripe : sprout; m.material = cropMats[ripe ? 0 : 1]; }
   if (W.bakery){ const B = W.bakery; showPile(B.inEgg, B.eggs, 'egg', 3, 12); showPile(B.inWheat, B.wheat, 'wheat', 3, 12); showPile(B.out, B.cakes, 'cake', 3, 18); }
+  if (W.bakery && W.bakery.t > 0 && Math.random() < dt * 5){ puff(BAKERY[0] + 1.35, BAKERY[1] - 1.5, .5); const p = puffs[puffs.length - 1]; p.m.position.y = 4.3; p.vx = .5; p.vz *= .3; p.life += .8; }
   if (W.trees) for (const t of W.trees){ t.fruit.forEach((m, i) => { m.visible = i < t.n; });
     const hides = Math.abs(player.x - t.x) < 1.4 && t.z - player.z > 0 && t.z - player.z < 2.4, o = t.crown.material; o.opacity += ((hides ? .35 : 1) - o.opacity) * Math.min(1, dt * 8); }
   if (W.press){ const J = W.press; showPile(J.inA, J.apples, 'apple', 3, 12); showPile(J.out, J.juice, 'juice', 3, 15); J.screw.position.y = 1.5 - (J.t > 0 ? Math.sin(J.t / JUICE_SECS * Math.PI) * .35 : 0); }
@@ -871,6 +892,7 @@ function draw(now, dt){
     const left = v.p.cost - v.paid, lk = padLocked(v.p); L.querySelector('i').textContent = lk ? 'Free tomorrow' : fmt(left); L.classList.toggle('can', save.coins > 0 && !lk); L.classList.toggle('lock', lk); L.classList.toggle('far', !near([player.x, player.z], v.p.at, 4.6));
   }
   party.step(dt); if (W.stall.hit > 0){ W.stall.hit = Math.max(0, W.stall.hit - dt * 6); const q = Math.sin(W.stall.hit * Math.PI) * .035; W.stall.g.scale.set(1 + q, 1 - q, 1 + q); }
+  if (W.wish){ const w = W.wish; place(w.label, w.f.x, 3.35, w.f.z, true); const t = `${Math.min(w.got, w.n)} / ${w.n}   bonus ${fmt(w.pay)}`, e = w.label.querySelector('span'); if (e.textContent !== t) e.textContent = t; }
   for (const p of pops){ p.t += dt; const k = Math.min(1, p.t / .55); p.g.scale.setScalar(k < 1 ? 1 + Math.sin(k * Math.PI) * .25 - (1 - k) * .9 : 1); }
   for (let i = pops.length - 1; i >= 0; i--) if (pops[i].t > .55){ pops[i].g.scale.setScalar(1); pops.splice(i, 1); }
   for (const p of puffs){ p.life -= dt; p.m.position.x += p.vx * dt; p.m.position.z += p.vz * dt; p.m.position.y += dt * .8; p.m.scale.setScalar(p.size * Math.max(.001, p.life)); }
@@ -885,7 +907,7 @@ function draw(now, dt){
   guide();
   $('coins').textContent = fmt(save.coins); if (coinBump > 0){ coinBump = Math.max(0, coinBump - dt * 4); $('coinbox').style.transform = `scale(${1 + coinBump * .18})`; }
   updateGoal();
-  wind.value = now % 3600; flutter(now); renderer.render(scene, camera);
+  clock = (clock + dt / DAY_SECS) % 1; if (light.dusk > 0 && !(frameNo++ % 60)) light.spots(duskSpots()); light.set(clock, now, player.x, player.z); music.tick(dt, light.dusk, save.muted); wind.value = now % 3600; flutter(now); renderer.render(scene, camera);
 }
 // a DOM label at a point in the world
 function place(el, x, y, z, on){ const s = toScreen(x, y, z); el.style.display = on && !s.behind ? '' : 'none'; if (on) el.style.transform = `translate(${s.x}px,${s.y}px) translate(-50%,0)`; el.style.opacity = s.y < hudH - 26 ? 0 : 1; }
@@ -991,6 +1013,6 @@ document.addEventListener('visibilitychange', () => { if (document.hidden){ sync
 Portal.loadSave(SAVE_KEY).then(s => { save = parse(s); boot(); });
 
 if (DEBUG) window.__cv = {
-  get save(){ return save; }, W, player, PADS, input, step, cap, speed, built, padOpen, nextPad, layRate, awayEarnings, newDay, tomorrowList, X, treat, BREEDS, sellMult, startEvent, OUTFITS, fitOpen, wear, drops, setDetail, watchPace, get detail(){ return detail; }, calls: () => renderer.info.render.calls, tris: () => renderer.info.render.triangles, set evIn(v){ evIn = v; },
+  get save(){ return save; }, W, player, PADS, input, step, cap, speed, built, padOpen, nextPad, layRate, awayEarnings, newDay, tomorrowList, X, treat, BREEDS, sellMult, startEvent, OUTFITS, fitOpen, wear, drops, setDetail, watchPace, get detail(){ return detail; }, music, light, makeWish, solids, get clock(){ return clock; }, set clock(v){ clock = v; }, calls: () => renderer.info.render.calls, tris: () => renderer.info.render.triangles, set evIn(v){ evIn = v; },
   setView(w, h){ camera.aspect = w / h; camera.updateProjectionMatrix(); },
 };
