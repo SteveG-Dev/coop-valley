@@ -8,7 +8,7 @@ export const wind = { value: 0 };                       // seconds, shared by ev
 export const GEO = {
   box: new THREE.BoxGeometry(1, 1, 1), cyl: new THREE.CylinderGeometry(1, 1, 1, 18), cyl6: new THREE.CylinderGeometry(1, 1, 1, 9),
   cone: new THREE.ConeGeometry(1, 1, 16), cone5: new THREE.ConeGeometry(1, 1, 8), ico: new THREE.IcosahedronGeometry(1, 0), ico1: new THREE.IcosahedronGeometry(1, 2),
-  blob: new THREE.IcosahedronGeometry(1, 1), sph: new THREE.SphereGeometry(1, 14, 9), bead: new THREE.SphereGeometry(1, 8, 6), cap: new THREE.CapsuleGeometry(1, 1, 4, 12), plane: new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+  gem: new THREE.OctahedronGeometry(1, 0).toNonIndexed(), blob: new THREE.IcosahedronGeometry(1, 1), sph: new THREE.SphereGeometry(1, 14, 9), bead: new THREE.SphereGeometry(1, 8, 6), cap: new THREE.CapsuleGeometry(1, 1, 4, 12), plane: new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
 };
 // a box with rounded-off edges at its real size, so big and small boxes get the same soft edge
 const boxes = new Map();
@@ -136,8 +136,8 @@ function tuftGeo(){
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); return g;
 }
 function flowerGeo(){
-  const g = new THREE.Group(); for (let k = 0; k < 5; k++){ const a = k / 5 * TAU; part(g, GEO.ico, 0xffffff, Math.cos(a) * .085, .26, Math.sin(a) * .085, .07, .03, .07); }
-  part(g, GEO.ico, 0xffcf3a, 0, .285, 0, .05, .035, .05); part(g, GEO.cone5, 0x5ba53a, 0, .12, 0, .016, .26, .016); return bakeGeo(g.children);
+  const g = new THREE.Group(); for (let k = 0; k < 5; k++){ const a = k / 5 * TAU; part(g, GEO.gem, 0xffffff, Math.cos(a) * .085, .26, Math.sin(a) * .085, .078, .035, .078); }
+  part(g, GEO.gem, 0xffcf3a, 0, .285, 0, .05, .035, .05); part(g, GEO.cone5, 0x5ba53a, 0, .12, 0, .016, .26, .016); return bakeGeo(g.children);
 }
 function treeGeo(kind){
   const g = new THREE.Group(), c = 0xffffff;
@@ -157,14 +157,21 @@ function treeMat(){
 export function scenery(scene, touch){
   const noise = noiseMap(), o = new THREE.Object3D(), col = new THREE.Color(); scene.add(groundMesh(noise));
   // grass: thick in patches, none on paths
-  const blobs = Array.from({ length: 46 }, () => [rnd() * 70 - 32, rnd() * 46 - 24, 1.5 + rnd() * 3.4]);
+  const blobs = [[-3.8, 6.9], [1.6, 7.6], [4.4, 8.8], [-2.9, 9.3], [-3, -6.9], [2.4, -7], [8.6, .4], [-7.9, 1.9], [-12.9, 6.1], [9.6, -4], [15.4, 1.2], [22, 1.6], [27.5, 2.6], [.6, 1.1]].map(p => [...p, 1.9]).concat(Array.from({ length: 52 }, () => [rnd() * 70 - 32, rnd() * 46 - 24, 1.5 + rnd() * 3.4]));
   const plants = []; const fill = (n, geo, m, spot, tint) => { const I = new THREE.InstancedMesh(geo, m, n); let k = 0; for (let t = 0; t < n * 14 && k < n; t++){ const p = spot(); if (pathAt(p[0], p[1]) > .3 || !clear(p[0], p[1])) continue; o.position.set(p[0], 0, p[1]); o.rotation.set(0, rnd() * TAU, 0); o.scale.setScalar(p[2]); o.updateMatrix(); I.setMatrixAt(k, o.matrix); I.setColorAt(k, col.set(tint(k))); k++; } I.count = k; I.receiveShadow = true; I.computeBoundingSphere(); scene.add(I); I.userData.full = k; plants.push(I); return I; };
   const gm = sway(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), .55), tuft = tuftGeo(), gc = [0xffffff, 0xf2ffd8, 0xe2f5cc];
   const inBlob = () => { const b = blobs[Math.floor(rnd() * blobs.length)], a = rnd() * TAU, r = Math.sqrt(rnd()) * b[2]; return [b[0] + Math.cos(a) * r, b[1] + Math.sin(a) * r, .8 + rnd() * .8]; };
   const near = () => [rnd() * 60 - 26, rnd() * 38 - 19, .65 + rnd() * .7];
-  fill(touch ? 1500 : 2800, tuft, gm, inBlob, k => gc[k % 3]); fill(touch ? 900 : 1700, tuft, gm, near, k => gc[k % 3]);
-  const fm = sway(new THREE.MeshLambertMaterial({ vertexColors: true }), .5), fb = blobs.slice(0, 20), fc = [0xffffff, 0xffd85a, 0xff9dc0, 0xc6a4ff, 0xff8f7a];
-  let fi = 0; fill(touch ? 190 : 300, flowerGeo(), fm, () => { fi = Math.floor(rnd() * fb.length); const b = fb[fi], a = rnd() * TAU, r = Math.sqrt(rnd()) * 1.5; return [b[0] + Math.cos(a) * r, b[1] + Math.sin(a) * r, .8 + rnd() * .6]; }, () => fc[(fi + (rnd() < .2 ? 1 : 0)) % 5]);
+  fill(touch ? 2100 : 3600, tuft, gm, inBlob, k => gc[k % 3]); fill(touch ? 1300 : 2200, tuft, gm, near, k => gc[k % 3]);
+  const fm = sway(new THREE.MeshLambertMaterial({ vertexColors: true }), .5), fb = blobs.slice(0, 30), fc = [0xffffff, 0xffd85a, 0xff9dc0, 0xc6a4ff, 0xff8f7a];
+  let fi = 0; fill(touch ? 330 : 460, flowerGeo(), fm, () => { fi = Math.floor(rnd() * fb.length); const b = fb[fi], a = rnd() * TAU, r = Math.sqrt(rnd()) * 1.5; return [b[0] + Math.cos(a) * r, b[1] + Math.sin(a) * r, .8 + rnd() * .6]; }, () => fc[(fi + (rnd() < .2 ? 1 : 0)) % 5]);
+  // broad-leaved plants and little mushrooms in the grass
+  const leafy = new THREE.Group(); for (let k = 0; k < 8; k++){ const a = k / 8 * TAU, q = k % 2; part(leafy, GEO.ico, q ? 0x5aa83e : 0x86cf52, Math.cos(a) * (q ? .2 : .13), q ? .1 : .2, Math.sin(a) * (q ? .2 : .13), .17, .035, .075, 0, -a, q ? .35 : .8); }
+  fill(touch ? 60 : 90, bakeGeo(leafy.children), fm, () => { const p = rnd() < .6 ? inBlob() : near(); p[2] = .8 + rnd() * .6; return p; }, k => gc[k % 3]);
+  const mush = new THREE.Group(); for (const [x, z, s] of [[0, 0, 1], [.14, .07, .7], [-.07, .13, .55]]){ part(mush, GEO.cyl6, 0xfff3dc, x, .07 * s, z, .035 * s, .14 * s, .035 * s); part(mush, GEO.cone5, 0xf0584a, x, .17 * s, z, .1 * s, .1 * s, .1 * s); part(mush, GEO.ico, 0xffffff, x + .03 * s, .19 * s, z + .045 * s, .018 * s, .014 * s, .018 * s); }
+  fill(11, bakeGeo(mush.children), mat(0xffffff).clone(), () => { const p = near(); p[2] = 1.2 + rnd() * .5; return p; }, () => 0xffffff).material.vertexColors = true;
+  // flat stones trodden into the paths
+  const sl = new THREE.InstancedMesh(GEO.cyl6, mat(0xffffff, .95), 190); let sn = 0; for (let t = 0; t < 4000 && sn < 190; t++){ const p = near(), q = pathAt(p[0], p[1]); if (q < .8 || !clear(p[0], p[1], -.4)) continue; const s = .1 + rnd() * rnd() * .26; o.position.set(p[0], .012, p[1]); o.scale.set(s * (1 + rnd() * .5), .03, s); o.rotation.set(0, rnd() * 6, 0); o.updateMatrix(); sl.setMatrixAt(sn, o.matrix); sl.setColorAt(sn++, col.set([0xd9b98c, 0xcfae80, 0xe6cda4, 0xc9b79c][sn % 4])); } sl.count = sn; sl.receiveShadow = true; scene.add(sl);
   // stones
   const st = new THREE.InstancedMesh(GEO.ico, mat(0xc3c4ba, .95), 46); for (let k = 0, t = 0; t < 900 && k < 46; t++){ const p = near(), q = pathAt(p[0], p[1]); if (!clear(p[0], p[1]) || q < .16 || q > .5){ if (t > 880) break; continue; } const s = .09 + rnd() * .13; o.position.set(p[0], s * .3, p[1]); o.scale.set(s * 1.2, s * .75, s); o.rotation.set(rnd(), rnd() * 6, 0); o.updateMatrix(); st.setMatrixAt(k++, o.matrix); st.count = k; } st.castShadow = st.receiveShadow = true; scene.add(st);
   // trees and bushes all the way round, just past the outer fence; low ones on the camera's side so nothing hides the player

@@ -21,7 +21,8 @@
   .pad span{display:block;font-size:11px;font-weight:700;color:#6a5240}
   .pad i{display:inline-flex;align-items:center;gap:4px;margin-top:3px;font-style:normal;font-size:15px;font-weight:900;color:#a86400}
   .pad i::before{content:'';width:13px;height:13px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#fff3a0,#ffc327 55%,#c98a00);box-shadow:inset 0 0 0 1.5px #b07400}
-  .pad.can{border-color:#ffd84d}
+  .pad.can{border-color:#ffd84d} .pad.far span{display:none} .pad.far{padding:3px 9px 4px} .pad.far b{font-size:12.5px} .pad.far i{margin-top:1px;font-size:14px}
+  .hop{position:absolute;left:0;top:0;width:20px;height:20px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#fff3a0,#ffc327 55%,#c98a00);box-shadow:inset 0 0 0 2px #b07400,0 2px 5px rgba(60,40,0,.3);will-change:transform}
   .pad.order{border-color:#2f8fe0} .pad.order span{font-size:14px;color:#1a5a9a;font-weight:900}
   .pad.lock{background:rgba(60,40,20,.82);border-color:rgba(255,255,255,.5);color:#fff}
   .pad.lock span{color:#f5e0c0} .pad.lock i{color:#ffe08a} .pad.lock i::before{display:none}
@@ -44,7 +45,7 @@
   .round{flex:none;pointer-events:auto;width:42px;height:42px;border-radius:50%;background:rgba(255,250,238,.95);border:2px solid #fff;box-shadow:0 4px 12px rgba(40,60,20,.25);display:grid;place-items:center}
   .round svg{width:22px;height:22px}
   #mute .x{display:none} #mute.off .x{display:block} #mute.off .w{display:none}
-  @media (max-width:520px){ #hud{flex-wrap:wrap} #goal{order:3;flex-basis:100%;max-width:none} #bookBtn{margin-left:auto} #hud{gap:7px} #coinbox{font-size:18px} }
+  @media (max-width:520px){ #hud{flex-wrap:wrap} #goal{order:3;flex-basis:100%;max-width:none;padding:5px 11px 6px} #goal .bar{height:6px;margin-top:3px} #quest{margin-top:4px;padding-top:4px} #bookBtn{margin-left:auto} #hud{gap:7px} #coinbox{font-size:18px} }
   #stick{position:fixed;display:none;width:104px;height:104px;margin:-52px 0 0 -52px;border-radius:50%;background:rgba(255,255,255,.18);border:3px solid rgba(255,255,255,.55);pointer-events:none}
   #knob{position:absolute;left:50%;top:50%;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;background:rgba(255,255,255,.85);box-shadow:0 3px 8px rgba(0,0,0,.2)}
   #hint{position:fixed;left:50%;bottom:calc(28px + env(safe-area-inset-bottom));transform:translateX(-50%);padding:10px 18px;border-radius:16px;background:rgba(40,25,5,.62);color:#fff;font-weight:900;font-size:17px;text-align:center;pointer-events:none;transition:opacity .4s;white-space:nowrap}

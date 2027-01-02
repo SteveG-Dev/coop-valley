@@ -78,6 +78,7 @@ function repair(){
   save.seen = n(save.seen); save.tips = save.tips && typeof save.tips === 'object' && !Array.isArray(save.tips) ? save.tips : {};
   save.first = typeof save.first === 'string' ? save.first : dayKey();
   save.piles = save.piles && typeof save.piles === 'object' ? save.piles : {};
+  if (!save.seen && !save.built.length && !save.sold && save.piles.coop1 == null) save.piles.coop1 = 8;      // a new player finds eggs waiting
   // visits are counted by calendar day; older saves count as being on their first day
   save.last = /^\d{4}-\d\d-\d\d$/.test(save.last) ? save.last : save.seen ? dayKey(new Date(save.seen)) : dayKey();
   save.day = Number.isInteger(save.day) && save.day > 0 ? save.day : 1;
@@ -267,7 +268,7 @@ function stepTruck(dt, me){
     if (tick.order <= 0 && near(me, K.zone, 1.8)){
       const i = player.carry.lastIndexOf(c.kind);
       if (i >= 0 && c.got < c.n){ player.carry.splice(i, 1); c.got++; tick.order = .07; Sound.pick(4); fly(c.kind, me, [K.x - .5, DOCK[1]]); }
-      if (c.got >= c.n){ addCoins(c.pay, K.x, DOCK[1] - 1); O.done++; X.bump('orders'); O.got += c.pay; O.cur = null; showPile(K.bed, c.n, c.kind, 6, 24); K.mode = 'leaving'; Sound.build(); buzz([20, 40, 30]); floatText('ORDER DONE!', K.x, 2.6, DOCK[1] - 1, 'built'); cheer(); persist(); }
+      if (c.got >= c.n){ addCoins(c.pay, K.x, DOCK[1] - 1); O.done++; X.bump('orders'); O.got += c.pay; O.cur = null; showPile(K.bed, c.n, c.kind, 6, 24); K.mode = 'leaving'; Sound.build(); buzz([20, 40, 30]); party.burst(K.x, DOCK[1] - 1); floatText('ORDER DONE!', K.x, 2.6, DOCK[1] - 1, 'built'); cheer(); persist(); }
     }
   } else if (K.mode === 'leaving'){ K.v = Math.min(9, (K.v || 0) + dt * 5); K.x += K.v * dt; if (K.x > 34){ K.v = 0; if (O.done >= ORDERS_A_DAY){ K.mode = 'done'; K.x = 60; toast('All orders done. The truck is back tomorrow!'); } else { K.mode = 'away'; K.wait = 45; } } }
   else if (K.mode === 'away'){ K.wait -= dt; if (K.wait <= 0) K.mode = 'coming'; }
@@ -330,7 +331,7 @@ const pops = [];
 function popIn(g){ g.scale.setScalar(.01); pops.push({ g, t: 0 }); for (let k = 0; k < 14; k++) puff(g.position.x + (Math.random() - .5) * 3, g.position.z + (Math.random() - .5) * 3); }
 
 /* ================= Player, input ================= */
-const player = { p: person(OUTFITS[0]), x: 0, z: 2, vx: 0, vz: 0, carry: [], face: -1.2, t: 0, moving: false };
+const player = { p: person(OUTFITS[0]), x: 0, z: 2, vx: 0, vz: 0, carry: [], face: -1.2, t: 0, moving: false }; player.x = -2;      // the first coop and its eggs are in view at once
 scene.add(player.p); player.p.userData.wave = 2.4;          // says hello
 // change clothes: a new model takes over the old one's pose
 function wear(id){
@@ -400,9 +401,24 @@ const puffGeo = new THREE.IcosahedronGeometry(1, 0), puffMat = new THREE.MeshLam
 function puff(x, z, size = .35){ const m = new THREE.Mesh(puffGeo, puffMat); m.position.set(x, size < .3 ? .08 : .3, z); scene.add(m); const k = size / .35; puffs.push({ m, size, life: .6 + Math.random() * .4, vx: (Math.random() - .5) * 2 * k, vz: (Math.random() - .5) * 2 * k }); }
 const floats = [];
 function floatText(text, x, y, z, cls = ''){
+  if (cls === 'built') for (const f of floats) if (f.cls === cls && f.t < .8 && Math.abs(f.x - x) < 3 && Math.abs(f.z - z) < 3) y = Math.max(y, f.y + f.t * 1.2 + .95);      // stacked, never on top of each other
   const el = document.createElement('div'); el.className = 'float ' + cls; el.textContent = text; $('labels').appendChild(el);
-  floats.push({ el, x, y, z, t: 0 });
+  floats.push({ el, x, y, z, t: 0, cls });
 }
+// coins that hop from the market up to the purse
+let coinsUp = 0;
+function coinUp(x, z){
+  if (coinsUp > 11 || document.hidden) return; const s = toScreen(x, 1.3, z), b = $('coinbox').getBoundingClientRect(), el = document.createElement('div'); if (s.behind || !el.animate) return;
+  el.className = 'hop'; $('labels').appendChild(el); coinsUp++; const ex = b.left + 20, ey = b.top + b.height / 2, mx = lerp(s.x, ex, .3) + (Math.random() - .5) * 90, my = Math.min(s.y, lerp(s.y, ey, .35)) - 20 - Math.random() * 40, T = (a, c, k) => `translate(${a}px,${c}px) translate(-50%,-50%) scale(${k})`;
+  el.animate([{ transform: T(s.x, s.y, .6) }, { transform: T(mx, my, 1.25), offset: .4 }, { transform: T(ex, ey, .8) }], { duration: 520 + Math.random() * 120, easing: 'cubic-bezier(.45,0,.7,1)' }).onfinish = () => { el.remove(); coinsUp--; bumpCoins(); };
+}
+// paper confetti for everything worth celebrating, drawn in one go
+const party = (() => {
+  const N = 80, I = new THREE.InstancedMesh(new THREE.PlaneGeometry(.15, .1), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }), N), o = new THREE.Object3D(), P = [], C = [0xff5a5a, 0xffd23f, 0x4fc46a, 0x4fb4ff, 0xff8fc0, 0xffffff], c = new THREE.Color(); I.frustumCulled = false; I.count = 0; for (let k = 0; k < N; k++) I.setColorAt(k, c.set(C[k % 6])); scene.add(I);
+  return { burst(x, z, n = 34, y = 1){ for (let k = 0; k < n && P.length < N; k++){ const a = Math.random() * TAU, v = 1 + Math.random() * 2.6; P.push({ x, y, z, vx: Math.cos(a) * v, vz: Math.sin(a) * v, vy: 4.5 + Math.random() * 3.5, a: Math.random() * 6, s: 5 + Math.random() * 9, t: 1.5 + Math.random() * .5 }); } },
+    step(dt){ if (!P.length){ I.count = 0; return; } for (let k = P.length - 1; k >= 0; k--){ const p = P[k]; p.t -= dt; p.vy -= 11 * dt; if (p.vy < -1.7) p.vy = -1.7; p.vx *= 1 - dt * 1.3; p.vz *= 1 - dt * 1.3; p.x += p.vx * dt; p.y = Math.max(.05, p.y + p.vy * dt); p.z += p.vz * dt; if (p.y > .06) p.a += p.s * dt; if (p.t <= 0) P.splice(k, 1); }
+      P.forEach((p, k) => { o.position.set(p.x, p.y, p.z); o.rotation.set(p.a, p.a * .7, p.a * .4); o.scale.setScalar(Math.min(1, p.t * 3)); o.updateMatrix(); I.setMatrixAt(k, o.matrix); }); I.count = P.length; I.instanceMatrix.needsUpdate = true; } };
+})();
 const v3 = new THREE.Vector3();
 function toScreen(x, y, z){ v3.set(x, y, z).project(camera); return { x: (v3.x + 1) / 2 * innerWidth, y: (1 - v3.y) / 2 * innerHeight, behind: v3.z > 1 }; }
 
@@ -503,7 +519,7 @@ function sellOne(who){
   const mine = who === player ? sale : null;
   fly(kind, [who.x, who.z], W.stall.zone, () => {
     save.sold++; if (kind === 'cake') save.cakes++; if (kind !== 'apple') X.bump(kind);
-    if (mine){ addCoins(v); mine.sum += v; Sound.coin(Math.min(14, mine.n)); } else { addCoins(v, STALL[0], STALL[1]); if (near([player.x, player.z], STALL, 9)) Sound.coin(0, .35); }
+    if (mine){ addCoins(v); mine.sum += v; Sound.coin(Math.min(14, mine.n)); coinUp(STALL[0], STALL[1]); W.stall.hit = 1; } else { addCoins(v, STALL[0], STALL[1]); if (near([player.x, player.z], STALL, 9)) Sound.coin(0, .35); }
   });
 }
 function stepSale(dt){
@@ -531,10 +547,10 @@ function dropToBakery(who){
 function buildPad(id){
   const v = W.pads.get(id); delete save.piles['pad_' + id];
   X.bump('built');
-  if (v.p.repeat){ save.market++; v.paid = 0; Sound.build(); buzz([20, 40, 30]); floatText(`Market level ${save.market + 1}!`, v.p.at[0], 2.2, v.p.at[1], 'built'); popIn(W.stall.g); persist(); updateGoal(true); return; }
+  if (v.p.repeat){ save.market++; v.paid = 0; Sound.build(); buzz([20, 40, 30]); floatText(`Market level ${save.market + 1}!`, v.p.at[0], 2.2, v.p.at[1], 'built'); popIn(W.stall.g); party.burst(v.p.at[0], v.p.at[1]); persist(); updateGoal(true); return; }
   save.built.push(id);
   Sound.build(); buzz([20, 40, 30]); Portal.happytime && Portal.happytime();
-  floatText(v.p.name + '!', v.p.at[0], 2.2, v.p.at[1], 'built'); hideHint(); cheer();
+  floatText(v.p.name + '!', v.p.at[0], 2.2, v.p.at[1], 'built'); hideHint(); cheer(); party.burst(v.p.at[0], v.p.at[1]);
   applyBuilt(id, true); padSync(); openDays(true); persist(); updateGoal(true);
   if (id === 'gate2') toast('The east field is open!');
 }
@@ -789,14 +805,14 @@ function guide(){
   if (X.dash || X.fish){ arrow.visible = false; return; }
   if (W.fox && W.fox.mode !== 'flee') to = [W.fox.x, W.fox.z]; else if (v && save.coins >= Math.min(v.p.cost - v.paid, 1) && (save.coins >= (v.p.cost - v.paid) || (save.coins > 30 && player.carry.length < cap()))) to = v.p.at;
   else if (player.carry.length >= cap() || (player.carry.length && !W.coops.some(c => c.pile > 0))) to = W.stall.zone;
-  else { const c = bestCoop(); if (c && !W.helpers.some(h => h.id === 'helper1') ) to = c.tray; else if (v) to = v.p.at; }
+  else { if (!W.helpers.some(h => h.id === 'helper1')) to = (bestCoop() || W.coops[0]).tray; else if (v) to = v.p.at; }
   if (!to || near(me, to, 2.2)){ arrow.visible = false; return; }
-  arrow.visible = true; arrow.position.set(player.x, .14, player.z); arrow.rotation.y = Math.atan2(-(to[1] - player.z), to[0] - player.x);
+  arrow.visible = true; arrow.position.set(player.x, .32, player.z); arrow.rotation.y = Math.atan2(-(to[1] - player.z), to[0] - player.x);
   arrow.children[0].position.x = Math.sin(performance.now() / 170) * .12;
 }
 
 /* ================= Drawing ================= */
-const look = { x: 0, z: 0 }, camPos = new THREE.Vector3(0, 12.5, 13); let camZoom = 1;
+const look = { x: 0, z: 0 }, CAM = [11.7, 11.5], camPos = new THREE.Vector3(-2, CAM[0], 2 + CAM[1]); let camZoom = 1;
 let hudH = 96, detail = 0;     // detail: 0 full, 1 and 2 are for devices that cannot keep up
 // watches how long frames really take; two slow spells in a row and the picture gets a little simpler
 const pace = { n: 0, sum: 0, slow: 0 };
@@ -811,7 +827,7 @@ function resize(){
   hudH = Math.round($('hud').getBoundingClientRect().bottom); document.documentElement.style.setProperty('--hud', hudH + 'px');
   const w = innerWidth, h = innerHeight; renderer.setPixelRatio(Math.min(devicePixelRatio || 1, touch ? 1.6 : 2) * [1, .8, .65][detail]); renderer.setSize(w, h, false);
   camera.aspect = w / h; camera.updateProjectionMatrix();
-  camZoom = w < h ? clamp(h / w * .78, 1, 1.75) : 1;          // portrait phones see more of the farm
+  camZoom = w < h ? clamp(h / w * .87, 1, 1.95) : 1;          // portrait phones see more of the farm
 }
 addEventListener('resize', resize); resize();
 function draw(now, dt){
@@ -819,8 +835,8 @@ function draw(now, dt){
   const tx = player.x, tz = player.z, Z = camZoom;
   // it looks a little ahead of where you are running
   look.x += (player.vx * .28 - look.x) * Math.min(1, dt * 2.5); look.z += (player.vz * .28 - look.z) * Math.min(1, dt * 2.5);
-  camPos.lerp(new THREE.Vector3(tx + look.x, 12.5 * Z, tz + look.z + 11 * Z), Math.min(1, dt * 6));
-  camera.position.copy(camPos); camera.lookAt(camPos.x, 0, camPos.z - 11 * Z);
+  camPos.lerp(new THREE.Vector3(tx + look.x, CAM[0] * Z, tz + look.z + CAM[1] * Z), Math.min(1, dt * 6));
+  camera.position.copy(camPos); camera.lookAt(camPos.x, 0, camPos.z - CAM[1] * Z);
   sun.position.set(tx + 15, 26, tz + 11); sun.target.position.set(tx, 0, tz);
   // player and helpers
   for (const who of [player, ...W.helpers, ...W.folk]){
@@ -842,7 +858,7 @@ function draw(now, dt){
   if (W.press){ const J = W.press; showPile(J.inA, J.apples, 'apple', 3, 12); showPile(J.out, J.juice, 'juice', 3, 15); J.screw.position.y = 1.5 - (J.t > 0 ? Math.sin(J.t / JUICE_SECS * Math.PI) * .35 : 0); }
   if (W.barn){ showPile(W.barn.out, W.barn.pile, 'milk', 5, 20); wander(W.barn.cows, 1.4, 5.1, -1.3, .8, dt, .45, now); }
   if (W.coops[0].pets) wander(W.coops[0].pets, .5, 2.6, -1.1, 1.1, dt, .8, now);
-  if (W.nest){ const N = W.nest, w = Math.max(0, Math.sin(now * 1.1)) ** 8; N.egg.rotation.z = Math.sin(now * 30) * .16 * w; place(N.label, NEST[0], .2, NEST[1] + .8, near([player.x, player.z], NEST, 6)); }
+  if (W.nest){ const N = W.nest, w = Math.max(0, Math.sin(now * 1.1)) ** 8; N.egg.rotation.z = Math.sin(now * 30) * .16 * w; place(N.label, NEST[0], .2, NEST[1] + .8, near([player.x, player.z], NEST, 2.8)); }
   if (W.truck){ const K = W.truck, c = save.orders.cur, L = K.label; K.g.position.x = K.x; { const q = clamp((K.x - 10.5) / 5.5, 0, 1); K.g.position.z = DOCK[1] + 4.1 * q * q * (3 - 2 * q); } K.g.position.y = K.mode === 'leaving' || K.mode === 'coming' ? Math.abs(Math.sin(now * 16)) * .04 : 0; K.g.rotation.y = (K.mode === 'coming' ? Math.PI : 0) - (K.x > 10.5 && K.x < 16 ? Math.sin((K.x - 10.5) / 5.5 * Math.PI) * .75 : 0);
     if (K.mode === 'here') showPile(K.bed, c ? c.got : 0, c ? c.kind : 'egg', 6, 24); else if (K.mode === 'coming') showPile(K.bed, 0, 'egg');
     place(L, K.x, 0, DOCK[1] + 1, K.mode === 'here' && !!c); if (c){ const tx = `${c.got} / ${c.n} ${ITEMS[c.kind].name}${c.kind === 'wheat' || c.kind === 'milk' || c.kind === 'juice' ? '' : 's'}`; if (L.dataset.k !== tx){ L.dataset.k = tx; L.querySelector('b').textContent = 'Order ' + (save.orders.done + 1) + ' of ' + ORDERS_A_DAY; L.querySelector('span').textContent = tx; L.querySelector('i').textContent = fmt(c.pay); } } }
@@ -852,13 +868,15 @@ function draw(now, dt){
     { const q = 2.5 + (save.coins >= v.p.cost - v.paid && !padLocked(v.p) ? Math.sin(now * 4) * .14 : 0); v.g.children[0].scale.set(q, 1, q); }
     const s = toScreen(v.p.at[0], .3, v.p.at[1] + 1.3), L = v.label;
     L.style.transform = `translate(${s.x}px,${s.y}px) translate(-50%,0)`; L.style.display = s.behind ? 'none' : ''; L.style.opacity = s.y < hudH - 26 ? 0 : 1;      // never half-hidden behind the bar at the top
-    const left = v.p.cost - v.paid, lk = padLocked(v.p); L.querySelector('i').textContent = lk ? 'Free tomorrow' : fmt(left); L.classList.toggle('can', save.coins > 0 && !lk); L.classList.toggle('lock', lk);
+    const left = v.p.cost - v.paid, lk = padLocked(v.p); L.querySelector('i').textContent = lk ? 'Free tomorrow' : fmt(left); L.classList.toggle('can', save.coins > 0 && !lk); L.classList.toggle('lock', lk); L.classList.toggle('far', !near([player.x, player.z], v.p.at, 4.6));
   }
+  party.step(dt); if (W.stall.hit > 0){ W.stall.hit = Math.max(0, W.stall.hit - dt * 6); const q = Math.sin(W.stall.hit * Math.PI) * .035; W.stall.g.scale.set(1 + q, 1 - q, 1 + q); }
   for (const p of pops){ p.t += dt; const k = Math.min(1, p.t / .55); p.g.scale.setScalar(k < 1 ? 1 + Math.sin(k * Math.PI) * .25 - (1 - k) * .9 : 1); }
   for (let i = pops.length - 1; i >= 0; i--) if (pops[i].t > .55){ pops[i].g.scale.setScalar(1); pops.splice(i, 1); }
   for (const p of puffs){ p.life -= dt; p.m.position.x += p.vx * dt; p.m.position.z += p.vz * dt; p.m.position.y += dt * .8; p.m.scale.setScalar(p.size * Math.max(.001, p.life)); }
   for (let i = puffs.length - 1; i >= 0; i--) if (puffs[i].life <= 0){ scene.remove(puffs[i].m); puffs.splice(i, 1); }
-  for (const f of floats){ f.t += dt; const s = toScreen(f.x, f.y + f.t * 1.2, f.z); f.el.style.transform = `translate(${s.x}px,${s.y}px) translate(-50%,-50%)`; f.el.style.opacity = String(Math.min(1, 2.4 - f.t * 2)); }
+  let lane = hudH + 18; floats.sort((a, b) => (b.y + b.t * 1.2) - (a.y + a.t * 1.2));      // big messages keep their own lines under the top bar
+  for (const f of floats){ f.t += dt; const s = toScreen(f.x, f.y + f.t * 1.2, f.z); if (f.cls === 'built'){ s.y = Math.max(s.y, lane); lane = s.y + 30; } f.el.style.transform = `translate(${s.x}px,${s.y}px) translate(-50%,-50%)`; f.el.style.opacity = String(Math.min(1, 2.4 - f.t * 2)); }
   for (let i = floats.length - 1; i >= 0; i--) if (floats[i].t > 1.2){ floats[i].el.remove(); floats.splice(i, 1); }
   // carry count over the player's head
   const hs = toScreen(player.x, 2.25, player.z), cl = $('carry');
